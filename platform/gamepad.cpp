@@ -5,6 +5,7 @@
 #include "Car_Behaviour.h"
 #include "Track.h"
 #include "platform/gamepad.h"
+#include "core/replay.h"
 
 // XInput's suggested dead zones, scaled to SDL's axis range
 #define STICK_DEADZONE		(7849)
@@ -103,7 +104,7 @@ static bool Button( SDL_GameControllerButton button )
 	return SDL_GameControllerGetButton( pad, button ) != 0;
 }
 
-DWORD GamepadInput()
+static DWORD LiveGamepadInput()
 {
 	DWORD input = 0;
 
@@ -130,5 +131,10 @@ DWORD GamepadInput()
 		input |= KEY_P1_RIGHT;
 
 	return input;
+}
+// The driving input for this tick, from the pad or from a recording
+DWORD GamepadInput()
+{
+	return static_cast<DWORD>( ReplayGamepad( LiveGamepadInput() ) );
 }
 #endif

@@ -44,6 +44,7 @@
 #include "platform/macos/window.h"
 #endif
 #include "platform/gamepad.h"
+#include "core/replay.h"
 
 #ifdef linux
 #include <unistd.h>
@@ -2178,8 +2179,12 @@ static void ToggleFullscreen()
 bool process_events()
 {
     SDL_Event event;
+#ifdef USE_SDL2
+    ReplayStartTick();
+#endif
     while( SDL_PollEvent( &event ) ) {
 #ifdef USE_SDL2
+        if( !ReplayKeepEvent( event ) ) continue;
         GamepadEvent( event, GameMode, TrackID, bPaused );
 #endif
         switch( event.type ) {
@@ -2630,6 +2635,9 @@ int main(int argc, const char** argv)
 	char maintitle[50] = {0};
 	sprintf(maintitle, "StuntCarRemake v%d.%02d.%02d", V_MAJOR, V_MINOR, V_PATCH);
 	printf("%s\n", maintitle);
+#ifdef USE_SDL2
+	ReplayRememberFolder();	// replay file names are relative to where the game was started
+#endif
 	// get executable folder and cd into it...
 #ifdef __APPLE__
 	// in an app bundle, the base path is Contents/Resources
@@ -2681,6 +2689,7 @@ int main(int argc, const char** argv)
 	int customWidth = 0;
 	int customHeight = 0;
 	float customScale = 0.0f;
+	bool headless = false;
 
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "-f"))
@@ -2702,6 +2711,30 @@ int main(int argc, const char** argv)
 			printf("Smooth drawing needs an SDL2 build, ignoring --smooth\n");
 #endif
 		}
+#ifdef USE_SDL2
+		else if(!strcmp(argv[i], "--record") && i+1 < argc) {
+			if(!ReplayRecord(argv[++i])) exit(1);
+		}
+		else if(!strcmp(argv[i], "--replay") && i+1 < argc) {
+			if(!ReplayPlay(argv[++i])) exit(1);
+		}
+		else if(!strcmp(argv[i], "--checksums") && i+1 < argc) {
+			if(!ReplayChecksums(argv[++i])) exit(1);
+		}
+		else if(!strcmp(argv[i], "--expect") && i+1 < argc) {
+			if(!ReplayExpect(argv[++i])) exit(1);
+		}
+		else if(!strcmp(argv[i], "--dump") && i+1 < argc) {
+			if(!ReplayDump(argv[++i])) exit(1);
+		}
+		else if(!strcmp(argv[i], "--headless"))
+			headless = true;
+#else
+		else if(!strncmp(argv[i], "--record", 8) || !strncmp(argv[i], "--replay", 8) || !strcmp(argv[i], "--headless")) {
+			printf("Replays need an SDL2 build\n");
+			exit(1);
+		}
+#endif
 		else if((!strcmp(argv[i], "-w") || !strcmp(argv[i], "--width")) && i+1 < argc) {
 			customWidth = atoi(argv[++i]);
 			if(customWidth <= 0) {
@@ -2731,6 +2764,12 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
+		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
+		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
+		printf("\t--headless\t\tWith --replay: hidden window, no sound, as fast as possible\n");
+		printf("\t--checksums <file>\tWrite a checksum of the game state for each tick\n");
+		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
+		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");
@@ -2772,6 +2811,14 @@ int main(int argc, const char** argv)
 #ifdef __APPLE__
 	flags |= SDL_WINDOW_ALLOW_HIGHDPI;	// draw at full Retina resolution
 #endif
+	if(headless) {
+		if(ReplayMode != REPLAY_PLAY) {
+			printf("--headless needs --replay\n");
+			exit(1);
+		}
+		flags |= SDL_WINDOW_HIDDEN;
+		SDL_setenv("ALSOFT_DRIVERS", "null", 1);	// no sound
+	}
 #else
 	flags = SDL_OPENGL | SDL_DOUBLEBUF;
 #endif
@@ -2980,6 +3027,17 @@ int main(int argc, const char** argv)
 	bool run = true;
 	double fLastTime = DXUTGetTime();
 	Uint32 nextTick = SDL_GetTicks();
+#ifdef USE_SDL2
+	// A replay in a hidden window, as fast as possible: no waiting, nothing shown. It still
+	// draws, because some game logic runs while drawing (the menus, the end of a race).
+	while( run && headless ) {
+		double fTime = DXUTGetTime();
+		run = process_events();
+		OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+		OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+		fLastTime = fTime;
+	}
+#endif
     while( run ) {
 #ifdef SMOOTH_DRAWING
 		if (SmoothDrawingWanted())
@@ -3025,6 +3083,7 @@ int main(int argc, const char** argv)
 	TTF_Quit();
 	SDL_Quit();
 	
+	ReplayFinish();
 	exit(0);
 }
 #endif

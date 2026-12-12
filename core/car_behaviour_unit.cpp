@@ -1,0 +1,122 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Redbreva
+ *
+ * Part of Stunt Car Racer Remake, licensed under the GNU Lesser General
+ * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
+ */
+
+// Compiles Car_Behaviour.cpp unchanged, with a function after it that can read its private
+// variables for replay checksums (core/replay.h). Its calls to rand() go to stunt_rand().
+
+#include "dxstdafx.h"
+#include <stdlib.h>
+#include "core/replay.h"
+
+#define rand stunt_rand
+#include "../Car_Behaviour.cpp"
+#undef rand
+
+// The variables checked by reference/fidelity-check/shim.c, in the same order
+void HashCarState( ReplayHash *hash )
+{
+	REPLAY_VAR( hash, accelerate );
+	REPLAY_VAR( hash, accelerating );
+	REPLAY_VAR( hash, at_side_byte );
+	REPLAY_VAR( hash, boostReserve );
+	REPLAY_VAR( hash, boostUnit );
+	REPLAY_VAR( hash, boost_unit_value );
+	REPLAY_VAR( hash, brake );
+	REPLAY_VAR( hash, car_collision_x_acceleration );
+	REPLAY_VAR( hash, car_collision_y_acceleration );
+	REPLAY_VAR( hash, car_collision_z_acceleration );
+	REPLAY_VAR( hash, car_to_road_collision_z_acceleration );
+	REPLAY_VAR( hash, damaged );
+	REPLAY_VAR( hash, damaged_count );
+	REPLAY_VAR( hash, damaged_limit );
+	REPLAY_VAR( hash, damage_value );
+	REPLAY_VAR( hash, distance_off_road );
+	REPLAY_VAR( hash, engineFluctuation );
+	REPLAY_VAR( hash, engine_power );
+	REPLAY_VAR( hash, engineRevs );
+	REPLAY_VAR( hash, engineRevsChange );
+	REPLAY_VAR( hash, engine_z_acceleration );
+	REPLAY_VAR( hash, fourteen_frames_elapsed );
+	REPLAY_VAR( hash, front_difference_below_road );
+	REPLAY_VAR( hash, front_left_actual_height );
+	REPLAY_VAR( hash, front_left_amount_below_road );
+	REPLAY_VAR( hash, front_left_damage );
+	REPLAY_VAR( hash, front_left_road_height );
+	REPLAY_VAR( hash, front_left_wheel_speed );
+	REPLAY_VAR( hash, front_left_wheel_x_offset );
+	REPLAY_VAR( hash, front_left_wheel_z_offset );
+	REPLAY_VAR( hash, front_right_actual_height );
+	REPLAY_VAR( hash, front_right_amount_below_road );
+	REPLAY_VAR( hash, front_right_damage );
+	REPLAY_VAR( hash, front_right_road_height );
+	REPLAY_VAR( hash, front_right_wheel_speed );
+	REPLAY_VAR( hash, front_right_wheel_x_offset );
+	REPLAY_VAR( hash, front_right_wheel_z_offset );
+	REPLAY_VAR( hash, gravity_x_acceleration );
+	REPLAY_VAR( hash, gravity_y_acceleration );
+	REPLAY_VAR( hash, gravity_z_acceleration );
+	REPLAY_VAR( hash, grounded_count );
+	REPLAY_VAR( hash, grounded_delay );
+	REPLAY_VAR( hash, INITIALISE_PLAYER );
+	REPLAY_VAR( hash, lapNumber );
+	REPLAY_VAR( hash, left_right_value );
+	REPLAY_VAR( hash, leftwheel_angle );
+	REPLAY_VAR( hash, new_damage );
+	REPLAY_VAR( hash, nholes );
+	REPLAY_VAR( hash, off_left );
+	REPLAY_VAR( hash, off_map_status );
+	REPLAY_VAR( hash, off_right );
+	REPLAY_VAR( hash, off_track_count );
+	REPLAY_VAR( hash, old_front_left_difference );
+	REPLAY_VAR( hash, old_front_right_difference );
+	REPLAY_VAR( hash, old_rear_difference );
+	REPLAY_VAR( hash, opponents_current_piece );
+	REPLAY_VAR( hash, overall_difference_below_road );
+	REPLAY_VAR( hash, player_current_piece );
+	REPLAY_VAR( hash, player_current_segment );
+	REPLAY_VAR( hash, player_distance_off_road );
+	REPLAY_VAR( hash, playerLapNumber );
+	REPLAY_VAR( hash, players_distance_into_section );
+	REPLAY_VAR( hash, players_road_x_position );
+	REPLAY_VAR( hash, player_world_x_speed );
+	REPLAY_VAR( hash, player_world_y_speed );
+	REPLAY_VAR( hash, player_world_z_speed );
+	REPLAY_VAR( hash, player_x );
+	REPLAY_VAR( hash, player_x_acceleration );
+	REPLAY_VAR( hash, player_x_angle );
+	REPLAY_VAR( hash, player_x_rotation_speed );
+	REPLAY_VAR( hash, player_x_speed );
+	REPLAY_VAR( hash, player_y );
+	REPLAY_VAR( hash, player_y_acceleration );
+	REPLAY_VAR( hash, player_y_angle );
+	REPLAY_VAR( hash, player_y_rotation_acceleration );
+	REPLAY_VAR( hash, player_y_rotation_speed );
+	REPLAY_VAR( hash, player_z );
+	REPLAY_VAR( hash, player_z_acceleration );
+	REPLAY_VAR( hash, player_z_angle );
+	REPLAY_VAR( hash, player_z_rotation_speed );
+	REPLAY_VAR( hash, player_z_speed );
+	REPLAY_VAR( hash, raceFinished );
+	REPLAY_VAR( hash, raceWon );
+	REPLAY_VAR( hash, rear_actual_height );
+	REPLAY_VAR( hash, rear_amount_below_road );
+	REPLAY_VAR( hash, rear_damage );
+	REPLAY_VAR( hash, rear_road_height );
+	REPLAY_VAR( hash, rear_wheel_surface_x_position );
+	REPLAY_VAR( hash, rear_wheel_x_offset );
+	REPLAY_VAR( hash, rear_wheel_z_offset );
+	REPLAY_VAR( hash, rightwheel_angle );
+	REPLAY_VAR( hash, road_cushion_value );
+	REPLAY_VAR( hash, smaller_limit_required );
+	REPLAY_VAR( hash, smashed_countdown );
+	REPLAY_VAR( hash, total_world_x_acceleration );
+	REPLAY_VAR( hash, total_world_y_acceleration );
+	REPLAY_VAR( hash, total_world_z_acceleration );
+	REPLAY_VAR( hash, wheel_off_road );
+	REPLAY_VAR( hash, which_side_byte );
+}
