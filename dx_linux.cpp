@@ -15,6 +15,7 @@
  */
 #ifdef linux
 #include "dx_linux.h"
+#include "core/replay.h"
 // use a light version of stb_image
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -955,6 +956,8 @@ const D3DSURFACE_DESC * DXUTGetBackBufferSurfaceDesc()
 
 DOUBLE DXUTGetTime()
 {
+	if (ReplayMode != REPLAY_OFF)
+		return ReplayTime();	// 20 ms per tick while recording or replaying
 	return ((DOUBLE)SDL_GetTicks())/1000.0;
 }
 
