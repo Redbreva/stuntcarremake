@@ -1,0 +1,84 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Redbreva
+ *
+ * Part of Stunt Car Racer Remake, licensed under the GNU Lesser General
+ * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
+ */
+
+// A read-only view of the game, for drawing it: the cars, the camera, the dashboard and the
+// race. Values are in the game's own units, copied from its variables, so nothing is rounded
+// or converted on the way. Reading has no side effects and can be done any number of times.
+
+#ifndef _GAME_STATE
+#define _GAME_STATE
+
+#include "Track.h"
+
+struct CarView
+{
+	long x, y, z;						// world position, fixed point (>> LOG_PRECISION for drawing units)
+	long x_angle, y_angle, z_angle;		// 0 to 65535 for a full turn
+};
+
+struct OpponentView
+{
+	long x, y, z;
+	float x_angle, y_angle, z_angle;	// radians: the game keeps the opponent's angles this way
+	long id;							// 0 to 10, or NO_OPPONENT
+	long piece;							// track piece the opponent is on
+	long distance;						// as on the dashboard (CalculateOpponentsDistance)
+	bool behind;						// the opponent is behind the player
+};
+
+struct CameraView
+{
+	long x, y, z;
+	long x_angle, y_angle, z_angle;
+	bool outside;						// outside view (behind the car) instead of the cockpit
+};
+
+struct PlayerView
+{
+	CarView car;
+	long speed;							// speed bar value (CalculateDisplaySpeed)
+	long damage;						// crack in the roll cage (new_damage)
+	long holes;							// holes in the roll cage (nholes)
+	long boost_left;					// boostReserve
+	long boost_on;						// boost_activated: the flames are showing
+	long left_wheel_angle, right_wheel_angle;
+	long front_left_below_road, front_right_below_road;	// for the cockpit wheels
+	long piece, segment;				// track piece and segment the player is on
+	long lap;							// lapNumber[PLAYER]
+};
+
+struct RaceView
+{
+	int mode;							// GameModeType: TRACK_MENU, TRACK_PREVIEW, GAME_IN_PROGRESS, GAME_OVER
+	long track;							// LITTLE_RAMP to ROLLER_COASTER, or NO_TRACK
+	bool super_league;
+	bool finished, won;
+	bool paused;
+	long track_draw_mode;				// bTrackDrawMode
+	double start_time, end_time;		// DXUTGetTime() at the start and end of the race
+};
+
+struct GameState
+{
+	PlayerView player;
+	OpponentView opponent;
+	CameraView camera;
+	RaceView race;
+};
+
+// The game as it is now
+const GameState &CurrentGameState( void );
+
+// The current track's pieces (the game's own Track[] array) and how many there are
+const TRACK_PIECE *TrackPieces( long *count );
+
+// Filled in StuntCarRacer.cpp, whose variables are private to it: player and opponent
+// positions and angles, and the camera
+void FillMainState( GameState *state );
+
+#endif	/* _GAME_STATE */

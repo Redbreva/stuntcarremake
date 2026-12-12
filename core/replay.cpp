@@ -26,6 +26,7 @@
 
 #include "StuntCarRacer.h"
 #include "core/replay.h"
+#include "core/GameState.h"
 
 extern GameModeType GameMode;
 
@@ -204,6 +205,32 @@ void ReplayValue( ReplayHash *hash, const char *name, long long value )
 }
 
 // The state at the end of a tick
+// The GameState view, written after the checksummed variables so it can be checked against them
+static void DumpGameState( FILE *out )
+{
+	const GameState &s = CurrentGameState();
+
+	fprintf( out, " gs.player.x=%ld gs.player.y=%ld gs.player.z=%ld gs.player.x_angle=%ld gs.player.y_angle=%ld gs.player.z_angle=%ld",
+			 s.player.car.x, s.player.car.y, s.player.car.z, s.player.car.x_angle, s.player.car.y_angle, s.player.car.z_angle );
+	fprintf( out, " gs.player.speed=%ld gs.player.damage=%ld gs.player.holes=%ld gs.player.boost_left=%ld gs.player.boost_on=%ld",
+			 s.player.speed, s.player.damage, s.player.holes, s.player.boost_left, s.player.boost_on );
+	fprintf( out, " gs.player.left_wheel_angle=%ld gs.player.right_wheel_angle=%ld gs.player.front_left_below_road=%ld gs.player.front_right_below_road=%ld",
+			 s.player.left_wheel_angle, s.player.right_wheel_angle, s.player.front_left_below_road, s.player.front_right_below_road );
+	fprintf( out, " gs.player.piece=%ld gs.player.segment=%ld gs.player.lap=%ld",
+			 s.player.piece, s.player.segment, s.player.lap );
+	fprintf( out, " gs.opponent.x=%ld gs.opponent.y=%ld gs.opponent.z=%ld gs.opponent.x_angle=%a gs.opponent.y_angle=%a gs.opponent.z_angle=%a",
+			 s.opponent.x, s.opponent.y, s.opponent.z, s.opponent.x_angle, s.opponent.y_angle, s.opponent.z_angle );
+	fprintf( out, " gs.opponent.id=%ld gs.opponent.piece=%ld gs.opponent.distance=%ld gs.opponent.behind=%d",
+			 s.opponent.id, s.opponent.piece, s.opponent.distance, s.opponent.behind ? 1 : 0 );
+	fprintf( out, " gs.camera.x=%ld gs.camera.y=%ld gs.camera.z=%ld gs.camera.x_angle=%ld gs.camera.y_angle=%ld gs.camera.z_angle=%ld gs.camera.outside=%d",
+			 s.camera.x, s.camera.y, s.camera.z, s.camera.x_angle, s.camera.y_angle, s.camera.z_angle, s.camera.outside ? 1 : 0 );
+	fprintf( out, " gs.race.mode=%d gs.race.track=%ld gs.race.super_league=%d gs.race.finished=%d gs.race.won=%d gs.race.paused=%d gs.race.track_draw_mode=%ld",
+			 s.race.mode, s.race.track, s.race.super_league ? 1 : 0, s.race.finished ? 1 : 0, s.race.won ? 1 : 0, s.race.paused ? 1 : 0, s.race.track_draw_mode );
+	long count = 0;
+	TrackPieces( &count );
+	fprintf( out, " gs.track.pieces=%ld", count );
+}
+
 static void EndTick( long t )
 {
 	ReplayHash hash = { 14695981039346656037ULL, dump };
@@ -214,7 +241,10 @@ static void EndTick( long t )
 	HashCarState( &hash );
 	HashOpponentState( &hash );
 	if (dump)
+	{
+		DumpGameState( dump );	// not part of the checksum
 		fprintf( dump, "\n" );
+	}
 
 	if (checksums)
 		fprintf( checksums, "%ld %016llx\n", t, hash.value );

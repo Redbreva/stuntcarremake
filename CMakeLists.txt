@@ -86,6 +86,7 @@ set(STUNT_SOURCES
     core/car_behaviour_unit.cpp		# Car_Behaviour.cpp, unchanged, plus replay checksums
     core/opponent_behaviour_unit.cpp	# Opponent_Behaviour.cpp, the same
     core/replay.cpp
+    core/game_state.cpp
     StuntCarRacer.cpp
     Track.cpp
     wavefunctions.cpp
@@ -106,6 +107,7 @@ set(STUNT_HEADERS
     XBOXController.h
     render/smooth.h
     core/replay.h
+    core/GameState.h
     resource.h
     version.h
     stb_image.h
