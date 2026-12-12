@@ -3087,3 +3087,29 @@ int main(int argc, const char** argv)
 	exit(0);
 }
 #endif
+
+#include "core/GameState.h"
+
+// For core/GameState.h: the variables of this file that drawing needs
+void FillMainState( GameState *state )
+{
+	state->player.car.x = player1_x;
+	state->player.car.y = player1_y;
+	state->player.car.z = player1_z;
+	state->player.car.x_angle = player1_x_angle;
+	state->player.car.y_angle = player1_y_angle;
+	state->player.car.z_angle = player1_z_angle;
+	state->opponent.x = opponent_x;
+	state->opponent.y = opponent_y;
+	state->opponent.z = opponent_z;
+	state->opponent.x_angle = opponent_x_angle;
+	state->opponent.y_angle = opponent_y_angle;
+	state->opponent.z_angle = opponent_z_angle;
+	state->camera.x = viewpoint1_x;
+	state->camera.y = viewpoint1_y;
+	state->camera.z = viewpoint1_z;
+	state->camera.x_angle = viewpoint1_x_angle;
+	state->camera.y_angle = viewpoint1_y_angle;
+	state->camera.z_angle = viewpoint1_z_angle;
+	state->camera.outside = bOutsideView;
+}
