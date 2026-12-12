@@ -1239,23 +1239,31 @@ static float lastFrame = 0.0f;
 
 static void HandleTrackMenu( CDXUTTextHelper &txtHelper )
 	{
-	long i, track_number;
-	UINT firstMenuOption, lastMenuOption;
+	long i;
 	float textScale = GetTextScale();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(15*8*textScale) );
 	txtHelper.DrawTextLine( L"Choose track :-" );
 
-	for (i = 0, firstMenuOption = FIRSTMENU; i < NUM_TRACKS; i++)
+	for (i = 0; i < NUM_TRACKS; i++)
 		{
 		txtHelper.DrawFormattedTextLine( L"'%d' -  " STRING, (i+1), GetTrackName(i) );
 		}
-	lastMenuOption = i + FIRSTMENU - 1;
 
 	// output instructions
 	const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*8*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select, Escape to quit", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
 	txtHelper.DrawTextLine( L"'L' to switch Super League On/Off");
+
+	return;
+	}
+
+
+// The track menu's keys: game logic, done by FinishGameTick after drawing
+static void TrackMenuKeys( void )
+	{
+	long track_number;
+	UINT firstMenuOption = FIRSTMENU, lastMenuOption = NUM_TRACKS + FIRSTMENU - 1;
 
 	if (((keyPress >= firstMenuOption) && (keyPress <= lastMenuOption)) || (keyPress == LEAGUEMENU))
 		{
@@ -1327,6 +1335,13 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	txtHelper.DrawTextLine( L"  R = Point car in opposite direction, P = Pause, O = Unpause" );
 	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Quit" );
 
+	return;
+	}
+
+
+// The track preview's keys: S starts the race. Game logic, done by FinishGameTick after drawing
+static void TrackPreviewKeys( void )
+	{
 	if (keyPress == STARTMENU)
 		{
 		bNewGame = TRUE;
@@ -1506,13 +1521,21 @@ void RenderText( double fTime )
 				txtHelperLarge.Begin();
 
 				double currentTime = DXUTGetTime(), diffTime;
+				double endTime = gameEndTime;
+				bool gameOver = (GameMode == GAME_OVER);
 #ifdef SMOOTH_DRAWING
 				if (!bSmoothPicture)
 #endif
-					CheckRaceEnd( currentTime );
-				diffTime = currentTime - gameEndTime;
+				{
+					// CheckRaceEnd runs after drawing (FinishGameTick): show what it will decide this tick
+					if (endTime == 0.0)
+						endTime = currentTime;
+					if ((currentTime - endTime) > 6.0)
+						gameOver = true;
+				}
+				diffTime = currentTime - endTime;
 
-				if (GameMode == GAME_OVER)
+				if (gameOver)
 				{
 #ifdef 	linux
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*13*textScale) );
@@ -1645,12 +1668,12 @@ D3DLIGHT9 light;
 //--------------------------------------------------------------------------------------
 // Smooth drawing between physics steps (see render/smooth.h)
 //--------------------------------------------------------------------------------------
+extern bool bMoveFlames;	// also used by FinishGameTick
+
 #ifdef SMOOTH_DRAWING
 extern long GetShadowVertices( D3DXVECTOR3 *vertices );
 extern void RemoveShadowTriangles( void );
 extern void StoreShadowTriangle( D3DXVECTOR3 v1, D3DXVECTOR3 v2, D3DXVECTOR3 v3, long other_colour );
-
-extern bool bMoveFlames;
 
 static bool smoothDrawing = FALSE;			// the game's own values below need to be put back
 static SmoothScene smoothGameScene;
@@ -1756,20 +1779,36 @@ static void EndSmoothDrawing( IDirect3DDevice9 *pd3dDevice )
 	viewpoint1_z_angle = smooth_z_angle;
 }
 
-// Game logic that is otherwise done while drawing. It must run exactly once per game tick:
-// the dust sound, for one, uses the same random numbers as the opponent.
+#endif
+
+// The game logic of a tick that comes after OnFrameMove: done after drawing, so drawing only
+// reads the game. It must run exactly once per game tick: the dust sound, for one, uses the
+// same random numbers as the opponent.
 static void FinishGameTick( double fTime )
 {
-	if (GameMode == GAME_IN_PROGRESS)
+	switch (GameMode)
 	{
+	case GAME_IN_PROGRESS:
 		DrawOtherGraphics();
 		if (bFrameMoved) UpdateDamage();
 		UpdateLapData();
+		CheckRaceEnd( fTime );
+		break;
+
+	case GAME_OVER:
+		CheckRaceEnd( fTime );
+		break;
+
+	case TRACK_MENU:
+		TrackMenuKeys();
+		break;
+
+	case TRACK_PREVIEW:
+		TrackPreviewKeys();
+		break;
 	}
-	CheckRaceEnd( fTime );
 	bMoveFlames = TRUE;
 }
-#endif
 
 
 //--------------------------------------------------------------------------------------
@@ -1839,26 +1878,19 @@ HRESULT hr;
 
 #ifdef SMOOTH_DRAWING
 		EndSmoothDrawing(pd3dDevice);
-
-		if ((GameMode == GAME_IN_PROGRESS) && !bSmoothPicture)
-#else
-		if (GameMode == GAME_IN_PROGRESS)
 #endif
-		{
-			DrawOtherGraphics();
-
-			//jsr	display.speed.bar
-			if (bFrameMoved) UpdateDamage();
-
-			UpdateLapData();
-			//jsr	display.opponents.distance
-		}
+		// DrawOtherGraphics, UpdateDamage and UpdateLapData are game logic: see FinishGameTick
 
 		RenderText( fTime );
 
 		// End the scene
 		pd3dDevice->EndScene();
 	}
+
+#ifndef linux
+	// DXUT calls this once per frame, after OnFrameMove: finish the game tick here
+	FinishGameTick( DXUTGetTime() );
+#endif
 }
 
 #ifndef linux
@@ -2500,6 +2532,7 @@ void em_main_loop()
 	process_events();	// no quit...
 	OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
 	OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+	FinishGameTick( DXUTGetTime() );
 #ifdef USE_SDL2
 	SDL_GL_SwapWindow(window);
 #else
@@ -2612,8 +2645,12 @@ bool run = true;
 	if (!bPaused)
 		smoothFraction = (smoothTicks + 1 + pictureTime / tickLength) / frameGap;
 
+	// If the last tick wasn't a smooth one (smooth drawing just ended), finish it after drawing
+	bool finishTick = !bSmoothPicture;
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	OnFrameRender( pd3dDevice, DXUTGetTime(), static_cast<float>(period / 1000), NULL );
+	if (finishTick)
+		FinishGameTick( DXUTGetTime() );
 	bSmoothPicture = FALSE;
 	bMoveFlames = FALSE;	// until the next tick
 	SDL_GL_SwapWindow( window );
@@ -3028,13 +3065,12 @@ int main(int argc, const char** argv)
 	double fLastTime = DXUTGetTime();
 	Uint32 nextTick = SDL_GetTicks();
 #ifdef USE_SDL2
-	// A replay in a hidden window, as fast as possible: no waiting, nothing shown. It still
-	// draws, because some game logic runs while drawing (the menus, the end of a race).
+	// A replay in a hidden window, as fast as possible: game ticks only, nothing drawn
 	while( run && headless ) {
 		double fTime = DXUTGetTime();
 		run = process_events();
 		OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
-		OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+		FinishGameTick( DXUTGetTime() );
 		fLastTime = fTime;
 	}
 #endif
@@ -3057,6 +3093,7 @@ int main(int argc, const char** argv)
 		SmoothTick();
 #endif
         OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+		FinishGameTick( DXUTGetTime() );
 #ifdef USE_SDL2
 		SDL_GL_SwapWindow(window);
 #else
