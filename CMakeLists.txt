@@ -135,10 +135,12 @@ else()
         dx_linux.cpp
         sound_openal.cpp
         platform/gamepad.cpp
+        render/classic_renderer.cpp
     )
     list(APPEND STUNT_HEADERS
         dx_linux.h
         platform/gamepad.h
+        render/IRenderer.h
     )
 endif()
 

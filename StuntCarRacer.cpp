@@ -2188,10 +2188,13 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 
 #else
 
-static void OnWindowResized( int width, int height );
+#include "render/IRenderer.h"
+
+void OnWindowResized( int width, int height );
 #ifdef USE_SDL2
 static void ConstrainWindowAspect( int *width, int *height );
 #endif
+static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
 
 IDirect3DDevice9 pd3dDevice;
 #ifdef USE_SDL2
@@ -2411,7 +2414,7 @@ bool process_events()
                 ConstrainWindowAspect( &width, &height );
                 int drawable_width, drawable_height;
                 SDL_GL_GetDrawableSize( window, &drawable_width, &drawable_height );
-                OnWindowResized( drawable_width, drawable_height );
+                renderer->Resize( drawable_width, drawable_height );
             }
             break;
 #endif
@@ -2507,7 +2510,7 @@ static void ApplyScreenSize( int width, int height )
 	pd3dDevice.SetTransform( D3DTS_PROJECTION, &matProj );
 }
 
-static void OnWindowResized( int width, int height )
+void OnWindowResized( int width, int height )
 {
 	if( width < 1 || height < 1 )
 		return;
@@ -2647,8 +2650,7 @@ bool run = true;
 
 	// If the last tick wasn't a smooth one (smooth drawing just ended), finish it after drawing
 	bool finishTick = !bSmoothPicture;
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	OnFrameRender( pd3dDevice, DXUTGetTime(), static_cast<float>(period / 1000), NULL );
+	renderer->DrawFrame( CurrentGameState(), smoothFraction );
 	if (finishTick)
 		FinishGameTick( DXUTGetTime() );
 	bSmoothPicture = FALSE;
@@ -2727,6 +2729,7 @@ int main(int argc, const char** argv)
 	int customHeight = 0;
 	float customScale = 0.0f;
 	bool headless = false;
+	const char *rendererName = "classic";
 
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "-f"))
@@ -2772,6 +2775,8 @@ int main(int argc, const char** argv)
 			exit(1);
 		}
 #endif
+		else if(!strncmp(argv[i], "--renderer=", 11))
+			rendererName = argv[i] + 11;
 		else if((!strcmp(argv[i], "-w") || !strcmp(argv[i], "--width")) && i+1 < argc) {
 			customWidth = atoi(argv[++i]);
 			if(customWidth <= 0) {
@@ -2801,6 +2806,7 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
+		printf("\t--renderer=<name>\tWhat draws the game: classic (the only one so far)\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
 		printf("\t--headless\t\tWith --replay: hidden window, no sound, as fast as possible\n");
@@ -2811,6 +2817,12 @@ int main(int argc, const char** argv)
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");
 		exit(0);
+	}
+
+	renderer = CreateRenderer( rendererName );
+	if (!renderer) {
+		printf("Unknown renderer \"%s\"\n", rendererName);
+		exit(1);
 	}
 
     SDL_GL_SetAttribute( SDL_GL_RED_SIZE, 5 );
@@ -3043,8 +3055,7 @@ int main(int argc, const char** argv)
 	sound_init();
 
 
-	CreateFonts();
-	LoadTextures();
+	renderer->Create();
 
 	if (!InitialiseData()) {
 		printf("Error initialising data\n");
@@ -3084,15 +3095,13 @@ int main(int argc, const char** argv)
 		}
 		EndSmoothPasses();
 #endif
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
 		double fTime = DXUTGetTime();
 		run = process_events();
 		OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
 #ifdef SMOOTH_DRAWING
 		SmoothTick();
 #endif
-        OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+		renderer->DrawFrame( CurrentGameState(), 1.0 );
 		FinishGameTick( DXUTGetTime() );
 #ifdef USE_SDL2
 		SDL_GL_SwapWindow(window);
@@ -3114,7 +3123,8 @@ int main(int argc, const char** argv)
 #endif
 	FreeData();
 
-	CloseFonts();
+	renderer->Destroy();
+	delete renderer;
 
 	sound_destroy();
 	TTF_Quit();
