@@ -13,11 +13,12 @@
 #ifndef _GAME_STATE
 #define _GAME_STATE
 
+#include "dxstdafx.h"	// the base types Track.h needs
 #include "Track.h"
 
 struct CarView
 {
-	long x, y, z;						// world position, fixed point (>> LOG_PRECISION for drawing units)
+	long x, y, z;						// world position, fixed point (>> LOG_PRECISION for drawing units; draw at -y)
 	long x_angle, y_angle, z_angle;		// 0 to 65535 for a full turn
 };
 
@@ -33,9 +34,11 @@ struct OpponentView
 
 struct CameraView
 {
-	long x, y, z;
+	long x, y, z;						// x and z are in drawing units already, y is still fixed point
 	long x_angle, y_angle, z_angle;
 	bool outside;						// outside view (behind the car) instead of the cockpit
+	long target_x, target_y, target_z;	// track menu and preview only: the view looks from the camera
+										// to here instead of using the angles (drawing units)
 };
 
 struct PlayerView
@@ -60,6 +63,7 @@ struct RaceView
 	bool finished, won;
 	bool paused;
 	long track_draw_mode;				// bTrackDrawMode
+	long start_piece;					// the start line is at the end of this piece (StartLinePiece)
 	double start_time, end_time;		// DXUTGetTime() at the start and end of the race
 };
 

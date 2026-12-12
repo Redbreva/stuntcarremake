@@ -29,7 +29,7 @@ struct IRenderer
 	virtual ~IRenderer() {}
 };
 
-// The renderer called name ("classic"), or NULL if there isn't one
+// The renderer called name ("classic", or "hires": a stand-in so far), or NULL if there isn't one
 IRenderer *CreateRenderer( const char *name );
 
 #endif	/* _IRENDERER */
