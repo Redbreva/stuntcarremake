@@ -53,9 +53,7 @@ struct ClassicRenderer : public IRenderer
 
 }
 
-IRenderer *CreateRenderer( const char *name )
+IRenderer *CreateClassicRenderer( void )
 {
-	if (!strcmp( name, "classic" ))
-		return new ClassicRenderer();
-	return NULL;
+	return new ClassicRenderer();
 }

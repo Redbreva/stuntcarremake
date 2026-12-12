@@ -2806,7 +2806,7 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
-		printf("\t--renderer=<name>\tWhat draws the game: classic (the only one so far)\n");
+		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
 		printf("\t--headless\t\tWith --replay: hidden window, no sound, as fast as possible\n");
@@ -3159,4 +3159,7 @@ void FillMainState( GameState *state )
 	state->camera.y_angle = viewpoint1_y_angle;
 	state->camera.z_angle = viewpoint1_z_angle;
 	state->camera.outside = bOutsideView;
+	state->camera.target_x = target_x;
+	state->camera.target_y = target_y;
+	state->camera.target_z = target_z;
 }

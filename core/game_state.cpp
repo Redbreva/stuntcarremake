@@ -14,7 +14,7 @@
 
 // Game variables shared between files
 extern GameModeType GameMode;
-extern long TrackID, bTrackDrawMode, NumTrackPieces;
+extern long TrackID, bTrackDrawMode, NumTrackPieces, StartLinePiece;
 extern TRACK_PIECE Track[MAX_PIECES_PER_TRACK];
 extern bool bSuperLeague, bPaused, raceFinished, raceWon;
 extern double gameStartTime, gameEndTime;
@@ -57,6 +57,7 @@ const GameState &CurrentGameState( void )
 	state.race.won = raceWon;
 	state.race.paused = bPaused;
 	state.race.track_draw_mode = bTrackDrawMode;
+	state.race.start_piece = StartLinePiece;
 	state.race.start_time = gameStartTime;
 	state.race.end_time = gameEndTime;
 
