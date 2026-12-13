@@ -41,10 +41,12 @@
 #include "version.h"
 #include "render/smooth.h"
 #include "platform/gamepad.h"
+#ifdef linux
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "platform/input.h"
 #include "platform/timing.h"
+#endif
 #include "core/replay.h"
 
 #ifdef linux
