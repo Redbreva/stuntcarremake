@@ -1,0 +1,55 @@
+# Replays the reference races in tests/replays on every push, headless, and fails if any
+# tick's game state differs from its recorded checksum: the proof that a change leaves the
+# game's behaviour exactly as it was. Linux (SDL 2) and macOS; the SDL 1.2 build has no
+# replay harness.
+
+name: Replays
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Replays on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake pkg-config xvfb xauth \
+            libopenal-dev libglm-dev libgl-dev libglu1-mesa-dev libgl1-mesa-dri libsdl2-dev libsdl2-ttf-dev
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DSTUNT_PLATFORM=LINUX -DSTUNT_SDL2=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(nproc)"
+
+      # The game still opens a (hidden) window, so it needs a display: the script uses xvfb-run.
+      # No sound card either; OpenAL failing to open a device is fine for headless replays.
+      - name: Replay the reference races
+        run: tests/replays/run_replays.sh build/stuntcarracer
+
+  macos:
+    name: Replays on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: brew install pkg-config sdl2 sdl2_ttf openal-soft glm
+
+      - name: Build
+        run: |
+          export PKG_CONFIG_PATH="$(brew --prefix openal-soft)/lib/pkgconfig"
+          cmake -S . -B build -DSTUNT_PLATFORM=MACOS -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(sysctl -n hw.ncpu)"
+
+      - name: Replay the reference races
+        run: tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer
