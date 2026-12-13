@@ -20,6 +20,9 @@
 #include "dxstdafx.h"
 
 #include "wavefunctions.h"
+#ifdef linux
+#include "audio/IAudio.h"
+#endif
 
 /*********************************************************************************
 /
@@ -48,6 +51,10 @@ IDirectSoundBuffer8* MakeSoundBuffer(IDirectSound8 *ds, LPCWSTR lpSampleName)
 	    dsbd.dwFlags = DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLPAN | DSBCAPS_CTRLVOLUME;// | DSBCAPS_CTRLPOSITIONNOTIFY;
 
 		err = ds->CreateSoundBuffer(&dsbd, (LPDIRECTSOUNDBUFFER *)&TempBuffer, NULL);
+#ifdef linux
+		if (err == DS_OK)
+			TempBuffer->id = SoundIdFromName(lpSampleName);	// which sound it is, for audio/IAudio.h
+#endif
 
 		if (err == DS_OK)
 			WriteWAVData( TempBuffer, lpWaveData, dsbd.dwBufferBytes);

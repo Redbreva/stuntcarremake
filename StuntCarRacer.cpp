@@ -2189,12 +2189,14 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 #else
 
 #include "render/IRenderer.h"
+#include "audio/IAudio.h"
 
 void OnWindowResized( int width, int height );
 #ifdef USE_SDL2
 static void ConstrainWindowAspect( int *width, int *height );
 #endif
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
+static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
 IDirect3DDevice9 pd3dDevice;
 #ifdef USE_SDL2
@@ -2730,6 +2732,7 @@ int main(int argc, const char** argv)
 	float customScale = 0.0f;
 	bool headless = false;
 	const char *rendererName = "classic";
+	const char *audioName = NULL;
 
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "-f"))
@@ -2777,6 +2780,8 @@ int main(int argc, const char** argv)
 #endif
 		else if(!strncmp(argv[i], "--renderer=", 11))
 			rendererName = argv[i] + 11;
+		else if(!strncmp(argv[i], "--audio=", 8))
+			audioName = argv[i] + 8;
 		else if((!strcmp(argv[i], "-w") || !strcmp(argv[i], "--width")) && i+1 < argc) {
 			customWidth = atoi(argv[++i]);
 			if(customWidth <= 0) {
@@ -2807,6 +2812,7 @@ int main(int argc, const char** argv)
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
+		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
 		printf("\t--headless\t\tWith --replay: hidden window, no sound, as fast as possible\n");
@@ -2866,7 +2872,7 @@ int main(int argc, const char** argv)
 			exit(1);
 		}
 		flags |= SDL_WINDOW_HIDDEN;
-		SDL_setenv("ALSOFT_DRIVERS", "null", 1);	// no sound
+		if (!audioName) audioName = "silent";	// no sound
 	}
 #else
 	flags = SDL_OPENGL | SDL_DOUBLEBUF;
@@ -3052,7 +3058,14 @@ int main(int argc, const char** argv)
 	// Disable texture mapping by default (only DrawTrack() enables it)
 	pd3dDevice.SetTextureStageState( 0, D3DTSS_COLOROP, D3DTOP_DISABLE );
 
-	sound_init();
+	if (!audioName) audioName = "classic";
+	audio = CreateAudio( audioName );
+	if (!audio) {
+		printf("Unknown audio \"%s\"\n", audioName);
+		exit(1);
+	}
+	audio->Create();
+	SetGameAudio( audio );
 
 
 	renderer->Create();
@@ -3126,7 +3139,9 @@ int main(int argc, const char** argv)
 	renderer->Destroy();
 	delete renderer;
 
-	sound_destroy();
+	audio->Destroy();
+	SetGameAudio( NULL );
+	delete audio;
 	TTF_Quit();
 	SDL_Quit();
 	

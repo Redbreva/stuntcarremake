@@ -138,11 +138,14 @@ else()
         render/classic_renderer.cpp
         render/hires_renderer.cpp
         render/renderers.cpp
+        audio/audio.cpp
+        audio/classic_audio.cpp
     )
     list(APPEND STUNT_HEADERS
         dx_linux.h
         platform/gamepad.h
         render/IRenderer.h
+        audio/IAudio.h
     )
 endif()
 

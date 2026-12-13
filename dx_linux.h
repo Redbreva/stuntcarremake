@@ -400,8 +400,7 @@ typedef sound_source_t sound_source_t;
 
 class IDirectSoundBuffer8 {
  public:
-  sound_source_t* source;
-  sound_buffer_t* buffer;
+  int id;	// which of the game's sounds (audio/IAudio.h SoundId), set by MakeSoundBuffer; each call goes to GameAudio()
   IDirectSoundBuffer8();
   ~IDirectSoundBuffer8();
 
