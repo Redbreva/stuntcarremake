@@ -74,10 +74,19 @@ jobs:
           cmake -S . -B build -DSTUNT_PLATFORM=LINUX -DSTUNT_SDL3=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j "$(nproc)"
 
+      # Run inside our own Xvfb, whatever display the runner may already have
       - name: Replay the reference races
         run: |
+          echo "DISPLAY='${DISPLAY:-}' WAYLAND_DISPLAY='${WAYLAND_DISPLAY:-}'"
           ln -s "$PWD/Bitmap" "$PWD/Tracks" "$PWD/Sounds" "$PWD/DejaVuSans-Bold.ttf" build/
-          tests/replays/run_replays.sh build/stuntcarracer
+          xvfb-run -a -s "-screen 0 1280x800x24" tests/replays/run_replays.sh build/stuntcarracer
+
+      - name: Show the virtual display's OpenGL (only when the replays fail)
+        if: failure()
+        run: |
+          sudo apt-get install -y --no-install-recommends mesa-utils
+          xvfb-run -a -s "-screen 0 1280x800x24" glxinfo -B
+          xvfb-run -a -s "-screen 0 1280x800x24" glxinfo -v | grep -m 12 -A 3 'Visual ID'
 
   macos-sdl3:
     name: Replays on macOS, SDL 3
