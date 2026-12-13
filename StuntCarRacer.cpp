@@ -40,10 +40,11 @@
 #include "Atlas.h"
 #include "version.h"
 #include "render/smooth.h"
-#ifdef __APPLE__
-#include "platform/macos/window.h"
-#endif
 #include "platform/gamepad.h"
+#include "platform/paths.h"
+#include "platform/window.h"
+#include "platform/input.h"
+#include "platform/timing.h"
 #include "core/replay.h"
 
 #ifdef linux
@@ -2192,283 +2193,184 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 #include "audio/IAudio.h"
 
 void OnWindowResized( int width, int height );
-#ifdef USE_SDL2
-static void ConstrainWindowAspect( int *width, int *height );
-#endif
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
 IDirect3DDevice9 pd3dDevice;
-#ifdef USE_SDL2
-SDL_Window *window = NULL;
-#endif
 
-#ifdef __APPLE__
-static void ToggleFullscreen()
-{
-	bool fullscreen = (SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN) != 0;
-	// the resize event that follows updates the viewport and fonts
-	if( SDL_SetWindowFullscreen( window, fullscreen ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP ) == 0 )
-		SDL_ShowCursor( fullscreen ? SDL_ENABLE : SDL_DISABLE );
-}
-#endif
+// The game's side of platform/input.cpp's process_events()
 
-bool process_events()
+// A key pressed, after the French keyboard mapping. False when it quits the game.
+bool GameKeyDown( UINT key, bool repeat )
 {
-    SDL_Event event;
-#ifdef USE_SDL2
-    ReplayStartTick();
-#endif
-    while( SDL_PollEvent( &event ) ) {
-#ifdef USE_SDL2
-        if( !ReplayKeepEvent( event ) ) continue;
-        GamepadEvent( event, GameMode, TrackID, bPaused );
-#endif
-        switch( event.type ) {
-        case SDL_KEYDOWN:
-#ifdef __APPLE__
-			// Cmd+key is a shortcut, never a game key
-			if( event.key.keysym.mod & KMOD_GUI ) {
-				if( event.key.keysym.sym == SDLK_RETURN && !event.key.repeat )
-					ToggleFullscreen();
-				break;
-			}
-#endif
-			keyPress = event.key.keysym.sym;
-			// some special cases for French keyboards
-			if((event.key.keysym.mod & KMOD_SHIFT) == 0)
-			switch(event.key.keysym.sym) {
-				case SDLK_AMPERSAND:	keyPress = SDLK_1; break;
-				case 233:				keyPress = SDLK_2; break;
-				case SDLK_QUOTEDBL:		keyPress = SDLK_3; break;
-				case SDLK_QUOTE:		keyPress = SDLK_4; break;
-				case SDLK_LEFTPAREN:	keyPress = SDLK_5; break;
-				case SDLK_MINUS:		keyPress = SDLK_6; break;
-				case 232:				keyPress = SDLK_7; break;
-				case SDLK_UNDERSCORE:	keyPress = SDLK_8; break;
-				case 231:				keyPress = SDLK_9; break;
-				case 224:				keyPress = SDLK_0; break;
-			}
-            switch( keyPress ) {
+	keyPress = key;
+	switch( keyPress ) {
 #if defined(DEBUG) || defined(_DEBUG)
-				case SDLK_F1:
-					bTestKey = !bTestKey;
-					break;
+	case SDLK_F1:
+		bTestKey = !bTestKey;
+		break;
 #endif
-				case SDLK_F2:
-					++bTrackDrawMode;
-					if (bTrackDrawMode > 1) bTrackDrawMode = 0;
-					DXUTReset3DEnvironment();
-					break;
+	case SDLK_F2:
+		++bTrackDrawMode;
+		if (bTrackDrawMode > 1) bTrackDrawMode = 0;
+		DXUTReset3DEnvironment();
+		break;
 
-				case SDLK_F4:
-					NextSceneryType();
-					break;
+	case SDLK_F4:
+		NextSceneryType();
+		break;
 
-				case SDLK_F5:
-					bShowStats = !bShowStats;
-					break;
+	case SDLK_F5:
+		bShowStats = !bShowStats;
+		break;
 
-				case SDLK_F6:
-					bPlayerPaused = !bPlayerPaused;
-					break;
+	case SDLK_F6:
+		bPlayerPaused = !bPlayerPaused;
+		break;
 
-				case SDLK_F7:
-					bOpponentPaused = !bOpponentPaused;
-					break;
+	case SDLK_F7:
+		bOpponentPaused = !bOpponentPaused;
+		break;
 
-				case SDLK_F9:
-					if (frameGap > 1) frameGap--;
-					break;
+	case SDLK_F9:
+		if (frameGap > 1) frameGap--;
+		break;
 
-				case SDLK_F10:
-					frameGap++;
-					break;
+	case SDLK_F10:
+		frameGap++;
+		break;
 
 #if defined(DEBUG) || defined(_DEBUG)
-				case SDLK_BACK:
-					bOutsideView = !bOutsideView;
-					break;
+	case SDLK_BACK:
+		bOutsideView = !bOutsideView;
+		break;
 #endif
-				case SDLK_m:
-					if (GameMode != TRACK_MENU)
-					{
-						GameMode = TRACK_MENU;
+	case SDLK_m:
+		if (GameMode != TRACK_MENU)
+		{
+			GameMode = TRACK_MENU;
 
-						opponentsID = NO_OPPONENT;
+			opponentsID = NO_OPPONENT;
 
-						// reset all animated objects
-						ResetDrawBridge();
-					}
-					break;
+			// reset all animated objects
+			ResetDrawBridge();
+		}
+		break;
 
 #ifdef SMOOTH_DRAWING
-				case SDLK_i:
-					bSmoothDrawing = !bSmoothDrawing;
-					smoothLabelEndTime = DXUTGetTime() + 2.0;
-					break;
+	case SDLK_i:
+		bSmoothDrawing = !bSmoothDrawing;
+		smoothLabelEndTime = DXUTGetTime() + 2.0;
+		break;
 #endif
 
-				case SDLK_r:
+	case SDLK_r:
 #ifdef USE_SDL2
-					if (event.key.repeat) break;	// turn once only while the key is held
+		if (repeat) break;	// turn once only while the key is held
 #endif
-					if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
-					break;
+		if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
+		break;
 
-				case SDLK_o:
-					bPaused = FALSE;
-					break;
+	case SDLK_o:
+		bPaused = FALSE;
+		break;
 
-				case SDLK_p:
-					bPaused = TRUE;
-					break;
+	case SDLK_p:
+		bPaused = TRUE;
+		break;
 
-				case SDLK_z:
-					bNewGame = TRUE;		// for testing to try stopping car positioning bug
-					break;
+	case SDLK_z:
+		bNewGame = TRUE;		// for testing to try stopping car positioning bug
+		break;
 
-				// controls for Car Behaviour, Player 1
-				case SDLK_LEFT:
-					lastInput |= KEY_P1_LEFT;
-					break;
+	// controls for Car Behaviour, Player 1
+	case SDLK_LEFT:
+		lastInput |= KEY_P1_LEFT;
+		break;
 
-				case SDLK_RIGHT:
-					lastInput |= KEY_P1_RIGHT;
-					break;
+	case SDLK_RIGHT:
+		lastInput |= KEY_P1_RIGHT;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_RCTRL:
+	case SDLK_RCTRL:
 #else
-				case SDLK_SPACE:
-				case SDLK_RSHIFT:
-				case SDLK_LSHIFT:
+	case SDLK_SPACE:
+	case SDLK_RSHIFT:
+	case SDLK_LSHIFT:
 #endif
-					lastInput |= KEY_P1_BOOST;
-					break;
+		lastInput |= KEY_P1_BOOST;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_END:
+	case SDLK_END:
 #else
-				case SDLK_DOWN:
+	case SDLK_DOWN:
 #endif
-					lastInput |= KEY_P1_BRAKE;
-					break;
+		lastInput |= KEY_P1_BRAKE;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_PAGEDOWN:
+	case SDLK_PAGEDOWN:
 #else
-				case SDLK_UP:
+	case SDLK_UP:
 #endif
-					lastInput |= KEY_P1_ACCEL;
-					break;
+		lastInput |= KEY_P1_ACCEL;
+		break;
 
-				case SDLK_ESCAPE:
-					return false;
-				}
-            break;
-        case SDL_KEYUP:
-			keyPress = 0;
-            switch( event.key.keysym.sym ) {
-				// controls for Car Behaviour, Player 1
-				case SDLK_LEFT:
-					lastInput &= ~KEY_P1_LEFT;
-					break;
-
-				case SDLK_RIGHT:
-					lastInput &= ~KEY_P1_RIGHT;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_RCTRL:
-#else
-				case SDLK_SPACE:
-				case SDLK_RSHIFT:
-				case SDLK_LSHIFT:
-#endif
-					lastInput &= ~KEY_P1_BOOST;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_END:
-#else
-				case SDLK_DOWN:
-#endif
-					lastInput &= ~KEY_P1_BRAKE;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_PAGEDOWN:
-#else
-				case SDLK_UP:
-#endif
-					lastInput &= ~KEY_P1_ACCEL;
-					break;
-				}
-			break;
-#ifdef USE_SDL2
-        case SDL_WINDOWEVENT:
-            if( event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                event.window.event == SDL_WINDOWEVENT_RESIZED )
-            {
-                int width = event.window.data1;
-                int height = event.window.data2;
-                ConstrainWindowAspect( &width, &height );
-                int drawable_width, drawable_height;
-                SDL_GL_GetDrawableSize( window, &drawable_width, &drawable_height );
-                renderer->Resize( drawable_width, drawable_height );
-            }
-            break;
-#endif
-        case SDL_QUIT:
-            return false;
-        }
-    }
+	case SDLK_ESCAPE:
+		return false;
+	}
 	return true;
 }
 
-#ifdef USE_SDL2
-// Keep the same aspect ratio as the Windows build while the user drags the
-// window borders. SDL2 has no WM_SIZING equivalent, so resize the window when
-// a size change would break the ratio.
-static void ConstrainWindowAspect( int *width, int *height )
+// A key let go
+void GameKeyUp( UINT key )
 {
-	if( *width <= 0 || *height <= 0 )
-		return;
+	keyPress = 0;
+	switch( key ) {
+	// controls for Car Behaviour, Player 1
+	case SDLK_LEFT:
+		lastInput &= ~KEY_P1_LEFT;
+		break;
 
-	if( SDL_GetWindowFlags( window ) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP) )
-		return;
+	case SDLK_RIGHT:
+		lastInput &= ~KEY_P1_RIGHT;
+		break;
 
-#ifdef __APPLE__
-	// Resizing the window here would fight with macOS while it zooms the window.
-	// Set on every resize, because SDL clears it when leaving full screen.
-	SetWindowAspect( window, wideScreen ? 800.0f : 4.0f, wideScreen ? 480.0f : 3.0f );
-	return;
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_RCTRL:
+#else
+	case SDLK_SPACE:
+	case SDLK_RSHIFT:
+	case SDLK_LSHIFT:
 #endif
+		lastInput &= ~KEY_P1_BOOST;
+		break;
 
-	float targetAspect = wideScreen ? (800.0f / 480.0f) : (4.0f / 3.0f);
-	float currentAspect = static_cast<float>(*width) / static_cast<float>(*height);
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_END:
+#else
+	case SDLK_DOWN:
+#endif
+		lastInput &= ~KEY_P1_BRAKE;
+		break;
 
-	if( currentAspect > targetAspect )
-	{
-		int newWidth = static_cast<int>(*height * targetAspect + 0.5f);
-		if( newWidth < 1 ) newWidth = 1;
-		if( abs( newWidth - *width ) > 1 )
-		{
-			SDL_SetWindowSize( window, newWidth, *height );
-			*width = newWidth;
-		}
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_PAGEDOWN:
+#else
+	case SDLK_UP:
+#endif
+		lastInput &= ~KEY_P1_ACCEL;
+		break;
 	}
-	else if( currentAspect < targetAspect )
-	{
-		int newHeight = static_cast<int>(*width / targetAspect + 0.5f);
-		if( newHeight < 1 ) newHeight = 1;
-		if( abs( newHeight - *height ) > 1 )
-		{
-			SDL_SetWindowSize( window, *width, newHeight );
-			*height = newHeight;
-		}
-	}
+}
+
+#ifdef USE_SDL2
+// The window has a new size: the size in pixels to draw at
+void GameWindowResized( int drawable_width, int drawable_height )
+{
+	renderer->Resize( drawable_width, drawable_height );
 }
 #endif
 
@@ -2482,7 +2384,7 @@ static void ApplyScreenSize( int width, int height )
 
 	int left = 0, bottom = 0;
 #ifdef __APPLE__
-	if( SDL_GetWindowFlags( window ) & SDL_WINDOW_FULLSCREEN )
+	if( PlatformIsFullscreen() )
 	{
 		// Keep the window's aspect ratio in full screen, with black bars
 		float aspect = wideScreen ? (800.0f / 480.0f) : (4.0f / 3.0f);
@@ -2538,22 +2440,17 @@ void em_main_loop()
 	OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
 	OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
 	FinishGameTick( DXUTGetTime() );
-#ifdef USE_SDL2
-	SDL_GL_SwapWindow(window);
-#else
-	SDL_GL_SwapBuffers();
-#endif
+	PlatformSwap();
 
 	int32_t timetowait = (1.0f/50.0f - (fTime-fLastTime))*1000;
 	//int32_t timetowait = (1.0f/60.0f - (fTime-fLastTime))*1000;
 	if (timetowait>0)
-		SDL_Delay(timetowait);
+		PlatformDelay(timetowait);
 
 	fLastTime = fTime;
 }
 #endif
 
-int GL_MSAA = 0;
 #ifdef SMOOTH_DRAWING
 //--------------------------------------------------------------------------------------
 // Main loop passes for smooth drawing: one picture per screen refresh, with the game
@@ -2567,17 +2464,6 @@ static bool SmoothDrawingWanted( void )
 	return bSmoothDrawing && ((GameMode == GAME_IN_PROGRESS) || (GameMode == GAME_OVER));
 }
 
-// Milliseconds between screen refreshes
-static double GetRefreshPeriod( void )
-{
-	SDL_DisplayMode mode;
-	int display = SDL_GetWindowDisplayIndex( window );
-
-	if ((display >= 0) && (SDL_GetCurrentDisplayMode( display, &mode ) == 0) && (mode.refresh_rate > 0))
-		return 1000.0 / mode.refresh_rate;
-	return 1000.0 / 60;
-}
-
 static void EndSmoothPasses( void )
 {
 	if (!bSmoothPasses)
@@ -2585,7 +2471,7 @@ static void EndSmoothPasses( void )
 
 	bSmoothPasses = FALSE;
 	bMoveFlames = TRUE;
-	SDL_GL_SetSwapInterval( normalSwapInterval );
+	PlatformSetSwapInterval( normalSwapInterval );
 }
 
 static bool SmoothPass( IDirect3DDevice9 *pd3dDevice, Uint32 *nextTick )
@@ -2594,23 +2480,23 @@ const double tickLength = 1000/50;
 static double period;			// between pictures
 static double pictureTime;		// time of this picture, in ms after *nextTick
 static long pictures;
-Uint32 passStart = SDL_GetTicks();
+Uint32 passStart = PlatformTicks();
 double now = static_cast<int32_t>(passStart - *nextTick);
 bool run = true;
 
 	if (!bSmoothPasses)
 	{
 		bSmoothPasses = TRUE;
-		normalSwapInterval = SDL_GL_GetSwapInterval();
-		SDL_GL_SetSwapInterval( 1 );
-		period = GetRefreshPeriod();
+		normalSwapInterval = PlatformGetSwapInterval();
+		PlatformSetSwapInterval( 1 );
+		period = PlatformRefreshPeriod();
 		pictureTime = now;
 		pictures = 0;
 	}
 	else
 	{
 		if (++pictures % 60 == 0)
-			period = GetRefreshPeriod();	// the window may have moved to another screen
+			period = PlatformRefreshPeriod();	// the window may have moved to another screen
 
 		// Pictures are shown at even intervals, but passes don't start at exactly even times.
 		// So move on by one refresh, and correct any drift from the real time gradually.
@@ -2657,12 +2543,12 @@ bool run = true;
 		FinishGameTick( DXUTGetTime() );
 	bSmoothPicture = FALSE;
 	bMoveFlames = FALSE;	// until the next tick
-	SDL_GL_SwapWindow( window );
+	PlatformSwap();
 
 	// The swap doesn't always wait for the screen, e.g. when the window is hidden
-	double elapsed = SDL_GetTicks() - passStart;
+	double elapsed = PlatformTicks() - passStart;
 	if (elapsed < period / 2)
-		SDL_Delay( static_cast<Uint32>(period - elapsed) );
+		PlatformDelay( static_cast<Uint32>(period - elapsed) );
 
 	return run;
 }
@@ -2679,37 +2565,13 @@ int main(int argc, const char** argv)
 #ifdef USE_SDL2
 	ReplayRememberFolder();	// replay file names are relative to where the game was started
 #endif
-	// get executable folder and cd into it...
-#ifdef __APPLE__
-	// in an app bundle, the base path is Contents/Resources
-	char *basePath = SDL_GetBasePath();
-	if(basePath) {
-		chdir(basePath);
-		printf("chdir(\"%s\")\n", basePath);
-		SDL_free(basePath);
-	}
-#else
-	// this is linux only, will not work on BSD
-	char buf[500];
-	ssize_t bufsized = readlink("/proc/self/exe", buf, sizeof(buf)-1);
-	if(bufsized>0) {
-		buf[bufsized] = 0;	// readlink() doesn't terminate the string
-		char* p = strrchr(buf, '/');
-		if(*p) {
-			*p=0;
-			chdir(buf);
-			printf("chdir(\"%s\")\n", buf);
-		}
-	}
-#endif
+	PlatformUseDataFolder();	// cd into the folder with the game's data
 #ifdef USE_SDL2
-	SDL_GLContext context = NULL;
 	if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_JOYSTICK)==-1) {
 		printf("Could not initialise SDL2: %s\n", SDL_GetError());
 		exit(-1);
 	}
 #else
-	SDL_Surface *screen = NULL;
 	if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_JOYSTICK | SDL_INIT_EVENTTHREAD)==-1) {
 		printf("Could not initialise SDL: %s\n", SDL_GetError());
 		exit(-1);
@@ -2831,222 +2693,32 @@ int main(int argc, const char** argv)
 		exit(1);
 	}
 
-    SDL_GL_SetAttribute( SDL_GL_RED_SIZE, 5 );
-    SDL_GL_SetAttribute( SDL_GL_GREEN_SIZE, 5 );
-    SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, 5 );
-    SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
-    SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
-
-#if defined(PANDORA)
-	int revision = 5;
-	FILE *f = fopen("/etc/powervr-esrev", "r");
-	if (f) {
-		fscanf(f, "%d", &revision);
-		fclose(f);
-		printf("Pandora Model detected = %d\n", revision);
-	}
-	if(revision==5 && !nomsaa) {
-		// only do MSAA for Gigahertz model
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 1);
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 2);
-		GL_MSAA=1;
-	}
-#else
-	if(!nomsaa) {
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 1);
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 4);
-		GL_MSAA=1;
-	}
-#endif
-	int flags = 0;
 	wideScreen = 0;
-	int screenH, screenW;
 #ifdef USE_SDL2
-	flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
-#ifdef __APPLE__
-	flags |= SDL_WINDOW_ALLOW_HIGHDPI;	// draw at full Retina resolution
-#endif
 	if(headless) {
 		if(ReplayMode != REPLAY_PLAY) {
 			printf("--headless needs --replay\n");
 			exit(1);
 		}
-		flags |= SDL_WINDOW_HIDDEN;
 		if (!audioName) audioName = "silent";	// no sound
 	}
-#else
-	flags = SDL_OPENGL | SDL_DOUBLEBUF;
 #endif
-	if(fullscreen)
-#ifdef USE_SDL2
-		flags |= SDL_WINDOW_FULLSCREEN;
-#else
-		flags |= SDL_FULLSCREEN;
-#endif
-#ifdef PANDORA
-#ifdef USE_SDL2
-		flags |= SDL_WINDOW_FULLSCREEN;
-#else
-	flags |= SDL_FULLSCREEN;
-#endif
-	screenW = 800; screenH = 480;
-#elif defined(CHIP)
-#ifdef USE_SDL2
-		flags |= SDL_WINDOW_FULLSCREEN;
-#else
-	flags |= SDL_FULLSCREEN;
-#endif
-	screenW = 480; screenH = 272;
-#else
-	// Use custom dimensions if provided
-	if(customWidth > 0 && customHeight > 0) {
-		screenW = customWidth;
-		screenH = customHeight;
-	} else if(desktop || fullscreen) {
-#ifdef USE_SDL2
-		flags |= (desktop)?SDL_WINDOW_FULLSCREEN_DESKTOP:SDL_WINDOW_FULLSCREEN;
-#else
-		flags |= SDL_FULLSCREEN;
-#endif
-		if(desktop) {
-#ifdef USE_SDL2
-			screenW = customWidth > 0 ? customWidth : 640;
-			screenH = customHeight > 0 ? customHeight : 480;
-#else
-			const SDL_VideoInfo* infos = SDL_GetVideoInfo();
-			screenW = customWidth > 0 ? customWidth : infos->current_w;
-			screenH = customHeight > 0 ? customHeight : infos->current_h;
-#endif
-		} else {
-			screenW = customWidth > 0 ? customWidth : 640;
-			screenH = customHeight > 0 ? customHeight : 480;
-		}
-	} else {
-		// Match the Windows build: open at roughly half the desktop size,
-		// keeping the 16:10 aspect ratio. Custom dimensions/scale still win.
-		if(customWidth > 0) {
-			screenW = customWidth;
-			screenH = customHeight > 0 ? customHeight : (screenW * 10) / 16;
-		} else if(customHeight > 0) {
-			screenH = customHeight;
-			screenW = (screenH * 16) / 10;
-		} else if(customScale > 0.0f) {
-			screenW = static_cast<int>(BASE_WIDTH_WIDESCREEN * customScale);
-			screenH = static_cast<int>(BASE_HEIGHT * customScale);
-		} else {
-#ifdef USE_SDL2
-			SDL_DisplayMode desktopMode;
-			if(SDL_GetDesktopDisplayMode(0, &desktopMode) == 0 &&
-			   desktopMode.w > 0 && desktopMode.h > 0) {
-				screenW = desktopMode.w / 2;
-				screenH = (screenW * 10) / 16;
-			} else {
-				screenW = BASE_WIDTH_WIDESCREEN;
-				screenH = BASE_HEIGHT;
-			}
-#else
-			const SDL_VideoInfo* infos = SDL_GetVideoInfo();
-			if(infos && infos->current_w > 0 && infos->current_h > 0) {
-				screenW = infos->current_w / 2;
-				screenH = (screenW * 10) / 16;
-			} else {
-				screenW = BASE_WIDTH_WIDESCREEN;
-				screenH = BASE_HEIGHT;
-			}
-#endif
-		}
-		if(screenW < 1) screenW = 1;
-		if(screenH < 1) screenH = 1;
-	}
-#endif
-#ifdef USE_SDL2
-	window = SDL_CreateWindow(maintitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, screenW, screenH, flags);
-	if(window==NULL && GL_MSAA) {
-		// fallback to no MSAA
-		GL_MSAA=0;
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 0);
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 0);
-		window = SDL_CreateWindow(maintitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, screenW, screenH, flags);
-	}
-	if(window==NULL) {
-		printf("Couldn't create Window (%dx%d): %s\n", screenW, screenH, SDL_GetError());
-		exit(-2);
-	}
-	context = SDL_GL_CreateContext(window);
-	if(context==NULL) {
-			printf("Couldn't create OpenGL Context: %s\n", SDL_GetError());
-			exit(-3);
-	}
-	SDL_GetWindowSize(window, &screenW, &screenH);
-	SDL_SetWindowTitle(window, maintitle);
-#endif
-	{
-		// icon...
-		int x,y,n;
-		unsigned char *img = stbi_load("Bitmap/icon.png", &x, &y, &n, STBI_rgb_alpha);
-		if(img) {
-			SDL_Surface *icon = 
-			#ifdef USE_SDL2
-				SDL_CreateRGBSurfaceWithFormatFrom(img, x, y, 32, x*4, SDL_PIXELFORMAT_RGBA32);
-			#else
-				SDL_CreateRGBSurfaceFrom(img, x, y, 32, x*4, 0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000);
-			#endif
-			if(icon) {
-				#ifdef USE_SDL2
-				SDL_SetWindowIcon(window, icon);
-				SDL_FreeSurface(icon);
-				#else
-				SDL_WM_SetIcon(icon, NULL);
-				#endif
-			}
-			free(img);
-		}
-	}
-#ifndef USE_SDL2
-	screen = SDL_SetVideoMode( screenW, screenH, 32, flags );
-    if ( screen == NULL ) {
-		// fallback to no MSAA
-		GL_MSAA=0;
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 0);
-		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 0);
-		screen = SDL_SetVideoMode( screenW, screenH, 32, flags );
-    	if ( screen == NULL ) {
-#ifdef PANDORA
-			printf("Couldn't set 800x480x16 video mode: %s\n", SDL_GetError());
-#else
-			printf("Couldn't set %dx%dx32 video mode: %s\n", screenW, screenH, SDL_GetError());
-#endif
-        	exit(-2);
-		}
-    } else {
-		glEnable(GL_MULTISAMPLE);
-	}
-	SDL_WM_SetCaption(maintitle, NULL);
-	screenW = screen->w;
-	screenH = screen->h;
-#endif
+	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless };
+	int screenW, screenH;
+	PlatformCreateWindow( maintitle, windowOptions, &screenW, &screenH );
 	// Choose the logical layout from the window aspect ratio. The Windows build
 	// uses the same 3:2 threshold to select widescreen or standard layout.
 	wideScreen = (screenW * 2 >= screenH * 3);
 #ifdef __APPLE__
-	SetWindowAspect( window, wideScreen ? 800.0f : 4.0f, wideScreen ? 480.0f : 3.0f );
+	PlatformSetAspect( wideScreen != 0 );
 #endif
 
-	int drawableW = screenW;
-	int drawableH = screenH;
-#ifdef USE_SDL2
-	SDL_GL_GetDrawableSize(window, &drawableW, &drawableH);
-#endif
+	int drawableW, drawableH;
+	PlatformDrawableSize( &drawableW, &drawableH );
 	ApplyScreenSize(drawableW, drawableH);
 
 	printf("Display mode: %s, Scale: %.2f, Resolution: %dx%d\n",
 		   wideScreen ? "Widescreen" : "Standard", GetTextScale(), g_screenWidth, g_screenHeight);
-#ifdef USE_SDL2
-	if(flags&SDL_WINDOW_FULLSCREEN || flags&SDL_WINDOW_FULLSCREEN_DESKTOP)
-#else
-	if(flags&SDL_FULLSCREEN)
-#endif
-		SDL_ShowCursor(SDL_DISABLE);
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -3087,7 +2759,8 @@ int main(int argc, const char** argv)
 #else
 	bool run = true;
 	double fLastTime = DXUTGetTime();
-	Uint32 nextTick = SDL_GetTicks();
+	TickPacer pacer;
+	pacer.Start();
 #ifdef USE_SDL2
 	// A replay in a hidden window, as fast as possible: game ticks only, nothing drawn
 	while( run && headless ) {
@@ -3102,7 +2775,7 @@ int main(int argc, const char** argv)
 #ifdef SMOOTH_DRAWING
 		if (SmoothDrawingWanted())
 		{
-			run = SmoothPass( &pd3dDevice, &nextTick );
+			run = SmoothPass( &pd3dDevice, &pacer.next );
 			fLastTime = DXUTGetTime();
 			continue;
 		}
@@ -3116,21 +2789,10 @@ int main(int argc, const char** argv)
 #endif
 		renderer->DrawFrame( CurrentGameState(), 1.0 );
 		FinishGameTick( DXUTGetTime() );
-#ifdef USE_SDL2
-		SDL_GL_SwapWindow(window);
-#else
-		SDL_GL_SwapBuffers();
-#endif
+		PlatformSwap();
 
-		// Each pass is one 50Hz game tick. Wait for a fixed deadline rather than
-		// using the length of the previous pass, which already includes its delay.
-		nextTick += 1000/50;
-		int32_t timetowait = static_cast<int32_t>(nextTick - SDL_GetTicks());
-		if (timetowait > 0)
-			SDL_Delay(timetowait);
-		else if (timetowait < -100)
-			nextTick = SDL_GetTicks();	// long stall: carry on from now, don't race to catch up
-
+		// Each pass is one 50Hz game tick
+		pacer.Wait();
 		fLastTime = fTime;
     }
 #endif
