@@ -323,10 +323,17 @@ void ReplayStartTick( void )
 		memset( &event, 0, sizeof(event) );
 		event.type = (e.type == 'd') ? SDL_KEYDOWN : SDL_KEYUP;
 		event.key.windowID = REPLAY_WINDOW_ID;
+#ifdef USE_SDL3
+		event.key.down = (e.type == 'd');
+		event.key.repeat = (e.repeat != 0);
+		event.key.key = static_cast<SDL_Keycode>(e.code);
+		event.key.mod = static_cast<SDL_Keymod>(e.mod);
+#else
 		event.key.state = (e.type == 'd') ? SDL_PRESSED : SDL_RELEASED;
 		event.key.repeat = static_cast<Uint8>(e.repeat);
 		event.key.keysym.sym = static_cast<SDL_Keycode>(e.code);
 		event.key.keysym.mod = static_cast<Uint16>(e.mod);
+#endif
 		SDL_PushEvent( &event );
 	}
 	if (tick == endTick)
@@ -338,6 +345,15 @@ void ReplayStartTick( void )
 	}
 }
 
+// The key of a key event, and the modifier keys held
+#ifdef USE_SDL3
+static SDL_Keycode KeyCode( const SDL_Event &event ) { return event.key.key; }
+static Uint16 KeyMod( const SDL_Event &event ) { return event.key.mod; }
+#else
+static SDL_Keycode KeyCode( const SDL_Event &event ) { return event.key.keysym.sym; }
+static Uint16 KeyMod( const SDL_Event &event ) { return event.key.keysym.mod; }
+#endif
+
 bool ReplayKeepEvent( const SDL_Event &event )
 {
 	bool key = (event.type == SDL_KEYDOWN) || (event.type == SDL_KEYUP);
@@ -347,18 +363,23 @@ bool ReplayKeepEvent( const SDL_Event &event )
 		if (key)
 			return event.key.windowID == REPLAY_WINDOW_ID;
 		// the real keyboard and gamepads are ignored while a recording plays
+#ifdef USE_SDL3
+		return !((event.type >= SDL_EVENT_KEY_DOWN && event.type <= SDL_EVENT_TEXT_EDITING_CANDIDATES) ||
+				 (event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED));
+#else
 		return !((event.type >= SDL_KEYDOWN && event.type <= SDL_KEYMAPCHANGED) ||
 				 (event.type >= SDL_JOYAXISMOTION && event.type <= SDL_CONTROLLERSENSORUPDATE));
+#endif
 	}
 
 	if (ReplayMode == REPLAY_RECORD && key && recording)
 	{
 #ifdef __APPLE__
-		if (event.key.keysym.mod & KMOD_GUI)
+		if (KeyMod( event ) & KMOD_GUI)
 			return true;			// Cmd shortcuts are not game keys
 #endif
 		fprintf( recording, "%ld %s %ld %ld %d\n", tick, (event.type == SDL_KEYDOWN) ? "down" : "up",
-				 static_cast<long>(event.key.keysym.sym), static_cast<long>(event.key.keysym.mod), event.key.repeat );
+				 static_cast<long>(KeyCode( event )), static_cast<long>(KeyMod( event )), event.key.repeat ? 1 : 0 );
 	}
 	return true;
 }

@@ -16,13 +16,18 @@ static SDL_GameController *pad = NULL;
 void GamepadInit()
 {
 	// Pads already connected are reported by SDL_CONTROLLERDEVICEADDED events
+#ifdef USE_SDL3
+	if( !SDL_InitSubSystem( SDL_INIT_GAMEPAD ) )
+#else
 	if( SDL_InitSubSystem( SDL_INIT_GAMECONTROLLER ) != 0 )
+#endif
 		printf( "No gamepad support: %s\n", SDL_GetError() );
 }
 
-static void OpenPad( int index )
+// SDL 2 opens a pad by its index, SDL 3 by its id
+static void OpenPad( int which )
 {
-	pad = SDL_GameControllerOpen( index );
+	pad = SDL_GameControllerOpen( which );
 	if( pad )
 		printf( "Gamepad: %s\n", SDL_GameControllerName( pad ) );
 }
@@ -32,8 +37,13 @@ static void PressKey( SDL_Keycode key )
 	SDL_Event event;
 	memset( &event, 0, sizeof(event) );
 	event.type = SDL_KEYDOWN;
+#ifdef USE_SDL3
+	event.key.down = true;
+	event.key.key = key;
+#else
 	event.key.state = SDL_PRESSED;
 	event.key.keysym.sym = key;
+#endif
 	SDL_PushEvent( &event );
 }
 
@@ -76,6 +86,30 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 {
 	switch( event.type )
 	{
+#ifdef USE_SDL3
+	case SDL_EVENT_GAMEPAD_ADDED:
+		if( !pad )
+			OpenPad( event.gdevice.which );
+		break;
+
+	case SDL_EVENT_GAMEPAD_REMOVED:
+		if( pad && event.gdevice.which == SDL_GetGamepadID( pad ) )
+		{
+			SDL_CloseGamepad( pad );
+			pad = NULL;
+			// use another pad if there is one
+			int count = 0;
+			SDL_JoystickID *pads = SDL_GetGamepads( &count );
+			for( int i = 0; i < count && !pad; i++ )
+				OpenPad( pads[i] );
+			SDL_free( pads );
+		}
+		break;
+
+	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+		MenuButton( event.gbutton.button, gameMode, trackID, paused );
+		break;
+#else
 	case SDL_CONTROLLERDEVICEADDED:
 		if( !pad )
 			OpenPad( event.cdevice.which );
@@ -96,6 +130,7 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 	case SDL_CONTROLLERBUTTONDOWN:
 		MenuButton( event.cbutton.button, gameMode, trackID, paused );
 		break;
+#endif
 	}
 }
 

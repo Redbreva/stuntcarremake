@@ -59,7 +59,11 @@ void HashCarState( ReplayHash *hash );
 void HashOpponentState( ReplayHash *hash );
 
 #ifdef USE_SDL2
+#ifdef USE_SDL3
+#include "dx_linux.h"	// includes SDL 3 the way the game needs it
+#else
 #include <SDL.h>
+#endif
 // Called by process_events() before it reads events. Ends the last tick and starts the next.
 void ReplayStartTick( void );
 // Called for each event. false: ignore it (keys from the keyboard while a replay plays).
