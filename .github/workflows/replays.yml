@@ -31,10 +31,13 @@ jobs:
           cmake -S . -B build -DSTUNT_PLATFORM=LINUX -DSTUNT_SDL2=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j "$(nproc)"
 
-      # The game still opens a (hidden) window, so it needs a display: the script uses xvfb-run.
-      # No sound card either; OpenAL failing to open a device is fine for headless replays.
+      # The game looks for its data next to the program (the Mac app has it in the bundle).
+      # It still opens a (hidden) window, so it needs a display: the script uses xvfb-run.
+      # There is no sound card; that doesn't matter for headless replays.
       - name: Replay the reference races
-        run: tests/replays/run_replays.sh build/stuntcarracer
+        run: |
+          ln -s "$PWD/Bitmap" "$PWD/Tracks" "$PWD/Sounds" "$PWD/DejaVuSans-Bold.ttf" build/
+          tests/replays/run_replays.sh build/stuntcarracer
 
   macos:
     name: Replays on macOS

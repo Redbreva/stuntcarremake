@@ -19,6 +19,9 @@ Whether the cars collide depends on the random seed; the collision race took fou
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac
     tests/replays/run_replays.sh build/stuntcarracer                                    # Linux (SDL 2 build; uses xvfb-run when there is no display)
 
+On Linux the game reads `Bitmap`, `Tracks`, `Sounds` and `DejaVuSans-Bold.ttf` from the program's folder: link them into
+`build/` first, or every race fails (the game crashes when a track file is missing).
+
 The script replays every race headless with `--expect` and prints one line each; it exits with 1 if any race differs.
 A difference prints the first tick that differs. To see which variables changed, replay that race with
 `--dump file` on the old and the new build and compare the two files: one line per tick, every variable by name.
