@@ -24,6 +24,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	SDL_GL_SetAttribute( SDL_GL_RED_SIZE, 5 );
 	SDL_GL_SetAttribute( SDL_GL_GREEN_SIZE, 5 );
 	SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, 5 );
+	SDL_GL_SetAttribute( SDL_GL_ALPHA_SIZE, 0 );	// SDL 2's default; SDL 3 asks for 8 bits
 	SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
 	SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
 	if( !options.nomsaa ) {
