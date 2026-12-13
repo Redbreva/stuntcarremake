@@ -14,6 +14,15 @@ extern long TrackID;
 extern bool bPaused;
 extern int wideScreen;
 
+// The key of a key event, and the modifier keys held
+#ifdef USE_SDL3
+static UINT KeyCode( const SDL_Event &event ) { return event.key.key; }
+static UINT KeyMod( const SDL_Event &event ) { return event.key.mod; }
+#else
+static UINT KeyCode( const SDL_Event &event ) { return event.key.keysym.sym; }
+static UINT KeyMod( const SDL_Event &event ) { return event.key.keysym.mod; }
+#endif
+
 bool process_events()
 {
 	SDL_Event event;
@@ -30,16 +39,16 @@ bool process_events()
 		{
 #ifdef __APPLE__
 			// Cmd+key is a shortcut, never a game key
-			if( event.key.keysym.mod & KMOD_GUI ) {
-				if( event.key.keysym.sym == SDLK_RETURN && !event.key.repeat )
+			if( KeyMod( event ) & KMOD_GUI ) {
+				if( KeyCode( event ) == SDLK_RETURN && !event.key.repeat )
 					PlatformToggleFullscreen();
 				break;
 			}
 #endif
-			UINT key = event.key.keysym.sym;
+			UINT key = KeyCode( event );
 			// some special cases for French keyboards
-			if((event.key.keysym.mod & KMOD_SHIFT) == 0)
-			switch(event.key.keysym.sym) {
+			if((KeyMod( event ) & KMOD_SHIFT) == 0)
+			switch(KeyCode( event )) {
 				case SDLK_AMPERSAND:	key = SDLK_1; break;
 				case 233:				key = SDLK_2; break;
 				case SDLK_QUOTEDBL:		key = SDLK_3; break;
@@ -61,13 +70,19 @@ bool process_events()
 			break;
 		}
 		case SDL_KEYUP:
-			GameKeyUp( event.key.keysym.sym );
+			GameKeyUp( KeyCode( event ) );
 			break;
-#ifdef USE_SDL2
+#ifdef USE_SDL3
+		case SDL_EVENT_WINDOW_RESIZED:
+		case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+			{
+#elif defined(USE_SDL2)
 		case SDL_WINDOWEVENT:
 			if( event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
 				event.window.event == SDL_WINDOWEVENT_RESIZED )
 			{
+#endif
+#ifdef USE_SDL2
 				int width = event.window.data1;
 				int height = event.window.data2;
 				PlatformKeepAspect( &width, &height, wideScreen != 0 );
