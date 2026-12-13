@@ -74,58 +74,15 @@ jobs:
           cmake -S . -B build -DSTUNT_PLATFORM=LINUX -DSTUNT_SDL3=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j "$(nproc)"
 
-      # SDL 3 can't find a GLX visual on this runner's Xvfb, though plain GLX calls can
-      # (being looked into; the step below shows what we know). EGL works, and the
-      # replays check the game, not how its window is opened.
+      # On this runner's Xvfb, SDL 3 (Ubuntu's 3.4.2) finds no GLX visual, even for a bare
+      # test window, though plain GLX calls with the same settings do (2026-12-13). EGL
+      # works, and the replays check the game, not how its window is opened.
       - name: Replay the reference races
         env:
           SDL_VIDEO_FORCE_EGL: 1
         run: |
           ln -s "$PWD/Bitmap" "$PWD/Tracks" "$PWD/Sounds" "$PWD/DejaVuSans-Bold.ttf" build/
           xvfb-run -a -s "-screen 0 1280x800x24" tests/replays/run_replays.sh build/stuntcarracer
-
-      - name: GLX diagnostics (never fails the job)
-        if: always()
-        continue-on-error: true
-        run: |
-          X="xvfb-run -a -s '-screen 0 1280x800x24'"
-          cat > sdlretry.c <<'EOF'
-          #include <SDL3/SDL.h>
-          #include <stdio.h>
-          #include <stdlib.h>
-          static SDL_Window *make( int samples )
-          {
-          	SDL_GL_SetAttribute( SDL_GL_RED_SIZE, 5 );
-          	SDL_GL_SetAttribute( SDL_GL_GREEN_SIZE, 5 );
-          	SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, 5 );
-          	SDL_GL_SetAttribute( SDL_GL_ALPHA_SIZE, 0 );
-          	SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
-          	SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
-          	SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, samples ? 1 : 0 );
-          	SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, samples );
-          	SDL_Window *w = SDL_CreateWindow( "t", 640, 400, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN );
-          	printf( "samples %d: %s\n", samples, w ? "window" : SDL_GetError() );
-          	return w;
-          }
-          int main( int argc, char **argv )
-          {
-          	if( !SDL_Init( SDL_INIT_VIDEO ) ) { printf( "init: %s\n", SDL_GetError() ); return 1; }
-          	for( int i = 1; i < argc; i++ ) {
-          		SDL_Window *w = make( atoi( argv[i] ) );
-          		if( w ) SDL_DestroyWindow( w );
-          	}
-          	SDL_Quit();
-          	return 0;
-          }
-
-          EOF
-          gcc -Wall -o sdlretry sdlretry.c $(pkg-config --cflags --libs sdl3)
-          for args in "0" "4" "4 0"; do echo "== SDL window, samples $args"; eval "$X ./sdlretry $args" || true; done
-          rec=tests/replays/std-3-hump-back-12000
-          echo "== one race on GLX, --nomsaa"
-          eval "$X build/stuntcarracer --nomsaa --replay $rec.scr --headless --expect $rec.sum" 2>&1 | tail -n 4 || true
-          echo "== one race on GLX, Mesa debug output"
-          eval "$X env LIBGL_DEBUG=verbose build/stuntcarracer --replay $rec.scr --headless --expect $rec.sum" 2>&1 | tail -n 20 || true
 
   macos-sdl3:
     name: Replays on macOS, SDL 3
