@@ -11,6 +11,7 @@ int GL_MSAA = 0;
 
 static SDL_Window *window = NULL;
 static SDL_GLContext context = NULL;
+static int lastWidth, lastHeight;	// the window size the last resize event gave
 
 static void SetAspect( bool wide )
 {
@@ -114,6 +115,8 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 		free( img );
 	}
 
+	lastWidth = screenW;
+	lastHeight = screenH;
 	*width = screenW;
 	*height = screenH;
 }
@@ -143,6 +146,13 @@ void PlatformKeepAspect( int *width, int *height, bool wide )
 
 	if( PlatformIsFullscreen() )
 		return;
+
+	// SDL 3 also sends a resize event when the window first appears, which
+	// SDL 2 doesn't. Only a real change of size counts, as with SDL 2.
+	if( *width == lastWidth && *height == lastHeight )
+		return;
+	lastWidth = *width;
+	lastHeight = *height;
 
 	SetAspect( wide );	// set on every resize: leaving full screen may clear it
 #ifdef __APPLE__
