@@ -85,8 +85,53 @@ jobs:
         if: failure()
         run: |
           sudo apt-get install -y --no-install-recommends mesa-utils
-          xvfb-run -a -s "-screen 0 1280x800x24" glxinfo -B
-          xvfb-run -a -s "-screen 0 1280x800x24" glxinfo -v | grep -m 12 -A 3 'Visual ID'
+          X="xvfb-run -a -s '-screen 0 1280x800x24'"
+          eval "$X glxinfo -B"
+          echo "== visuals: $(eval "$X glxinfo" | grep -c '^0x')"
+          cat > glxprobe.c <<'EOF'
+          // Asks GLX for what SDL 3 asks for with the game's settings (5-5-5, double buffer, 16-bit depth)
+          #include <GL/glx.h>
+          #include <stdio.h>
+          #include <string.h>
+          int main( void )
+          {
+          	Display *d = XOpenDisplay( NULL );
+          	if ( !d ) { printf( "no display\n" ); return 1; }
+          	int s = DefaultScreen( d );
+          	const char *ext = glXQueryExtensionsString( d, s );
+          	printf( "EXT_visual_rating %d, EXT_visual_info %d, ARB_framebuffer_sRGB %d\n",
+          		strstr( ext, "GLX_EXT_visual_rating" ) != NULL, strstr( ext, "GLX_EXT_visual_info" ) != NULL,
+          		strstr( ext, "GLX_ARB_framebuffer_sRGB" ) != NULL );
+          	int all = 0;
+          	XFree( glXGetFBConfigs( d, s, &all ) );
+          	int fb[] = { GLX_RENDER_TYPE, GLX_RGBA_BIT, GLX_RED_SIZE, 5, GLX_GREEN_SIZE, 5, GLX_BLUE_SIZE, 5,
+          		GLX_DOUBLEBUFFER, True, GLX_DEPTH_SIZE, 16, None };
+          	int n = 0;
+          	GLXFBConfig *c = glXChooseFBConfig( d, s, fb, &n );
+          	printf( "FBConfigs: %d in all, %d matching\n", all, n );
+          	for ( int i = 0; i < n && i < 3; i++ ) {
+          		int vid = 0, depth = 0, samples = 0;
+          		glXGetFBConfigAttrib( d, c[i], GLX_VISUAL_ID, &vid );
+          		glXGetFBConfigAttrib( d, c[i], GLX_DEPTH_SIZE, &depth );
+          		glXGetFBConfigAttrib( d, c[i], GLX_SAMPLES, &samples );
+          		XVisualInfo *v = glXGetVisualFromFBConfig( d, c[i] );
+          		printf( "  config %d: visual id 0x%x, depth %d, samples %d, X visual %s\n", i, vid, depth, samples, v ? "yes" : "NONE" );
+          		if ( v ) XFree( v );
+          	}
+          	int va[] = { GLX_RGBA, GLX_RED_SIZE, 5, GLX_GREEN_SIZE, 5, GLX_BLUE_SIZE, 5, GLX_DOUBLEBUFFER, GLX_DEPTH_SIZE, 16, None };
+          	XVisualInfo *v2 = glXChooseVisual( d, s, va );
+          	printf( "glXChooseVisual: %s\n", v2 ? "found" : "NONE" );
+          	return ( n > 0 || v2 ) ? 0 : 1;
+          }
+
+          EOF
+          gcc -Wall -o glxprobe glxprobe.c -lGL -lX11
+          echo "== GLX probe"; eval "$X ./glxprobe" || true
+          rec=tests/replays/std-3-hump-back-12000
+          echo "== one race, SDL video log"
+          eval "$X env SDL_LOGGING='video=verbose,*=info' build/stuntcarracer --replay $rec.scr --headless --expect $rec.sum" 2>&1 | tail -n 25 || true
+          echo "== one race, EGL instead of GLX"
+          eval "$X env SDL_VIDEO_FORCE_EGL=1 build/stuntcarracer --replay $rec.scr --headless --expect $rec.sum" 2>&1 | tail -n 8 || true
 
   macos-sdl3:
     name: Replays on macOS, SDL 3
