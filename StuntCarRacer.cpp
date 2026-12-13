@@ -43,6 +43,7 @@
 #include "platform/gamepad.h"
 #include "platform/paths.h"
 #include "platform/window.h"
+#include "platform/input.h"
 #include "core/replay.h"
 
 #ifdef linux
@@ -2196,219 +2197,181 @@ static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by de
 
 IDirect3DDevice9 pd3dDevice;
 
-bool process_events()
+// The game's side of platform/input.cpp's process_events()
+
+// A key pressed, after the French keyboard mapping. False when it quits the game.
+bool GameKeyDown( UINT key, bool repeat )
 {
-    SDL_Event event;
-#ifdef USE_SDL2
-    ReplayStartTick();
-#endif
-    while( SDL_PollEvent( &event ) ) {
-#ifdef USE_SDL2
-        if( !ReplayKeepEvent( event ) ) continue;
-        GamepadEvent( event, GameMode, TrackID, bPaused );
-#endif
-        switch( event.type ) {
-        case SDL_KEYDOWN:
-#ifdef __APPLE__
-			// Cmd+key is a shortcut, never a game key
-			if( event.key.keysym.mod & KMOD_GUI ) {
-				if( event.key.keysym.sym == SDLK_RETURN && !event.key.repeat )
-					PlatformToggleFullscreen();
-				break;
-			}
-#endif
-			keyPress = event.key.keysym.sym;
-			// some special cases for French keyboards
-			if((event.key.keysym.mod & KMOD_SHIFT) == 0)
-			switch(event.key.keysym.sym) {
-				case SDLK_AMPERSAND:	keyPress = SDLK_1; break;
-				case 233:				keyPress = SDLK_2; break;
-				case SDLK_QUOTEDBL:		keyPress = SDLK_3; break;
-				case SDLK_QUOTE:		keyPress = SDLK_4; break;
-				case SDLK_LEFTPAREN:	keyPress = SDLK_5; break;
-				case SDLK_MINUS:		keyPress = SDLK_6; break;
-				case 232:				keyPress = SDLK_7; break;
-				case SDLK_UNDERSCORE:	keyPress = SDLK_8; break;
-				case 231:				keyPress = SDLK_9; break;
-				case 224:				keyPress = SDLK_0; break;
-			}
-            switch( keyPress ) {
+	keyPress = key;
+	switch( keyPress ) {
 #if defined(DEBUG) || defined(_DEBUG)
-				case SDLK_F1:
-					bTestKey = !bTestKey;
-					break;
+	case SDLK_F1:
+		bTestKey = !bTestKey;
+		break;
 #endif
-				case SDLK_F2:
-					++bTrackDrawMode;
-					if (bTrackDrawMode > 1) bTrackDrawMode = 0;
-					DXUTReset3DEnvironment();
-					break;
+	case SDLK_F2:
+		++bTrackDrawMode;
+		if (bTrackDrawMode > 1) bTrackDrawMode = 0;
+		DXUTReset3DEnvironment();
+		break;
 
-				case SDLK_F4:
-					NextSceneryType();
-					break;
+	case SDLK_F4:
+		NextSceneryType();
+		break;
 
-				case SDLK_F5:
-					bShowStats = !bShowStats;
-					break;
+	case SDLK_F5:
+		bShowStats = !bShowStats;
+		break;
 
-				case SDLK_F6:
-					bPlayerPaused = !bPlayerPaused;
-					break;
+	case SDLK_F6:
+		bPlayerPaused = !bPlayerPaused;
+		break;
 
-				case SDLK_F7:
-					bOpponentPaused = !bOpponentPaused;
-					break;
+	case SDLK_F7:
+		bOpponentPaused = !bOpponentPaused;
+		break;
 
-				case SDLK_F9:
-					if (frameGap > 1) frameGap--;
-					break;
+	case SDLK_F9:
+		if (frameGap > 1) frameGap--;
+		break;
 
-				case SDLK_F10:
-					frameGap++;
-					break;
+	case SDLK_F10:
+		frameGap++;
+		break;
 
 #if defined(DEBUG) || defined(_DEBUG)
-				case SDLK_BACK:
-					bOutsideView = !bOutsideView;
-					break;
+	case SDLK_BACK:
+		bOutsideView = !bOutsideView;
+		break;
 #endif
-				case SDLK_m:
-					if (GameMode != TRACK_MENU)
-					{
-						GameMode = TRACK_MENU;
+	case SDLK_m:
+		if (GameMode != TRACK_MENU)
+		{
+			GameMode = TRACK_MENU;
 
-						opponentsID = NO_OPPONENT;
+			opponentsID = NO_OPPONENT;
 
-						// reset all animated objects
-						ResetDrawBridge();
-					}
-					break;
+			// reset all animated objects
+			ResetDrawBridge();
+		}
+		break;
 
 #ifdef SMOOTH_DRAWING
-				case SDLK_i:
-					bSmoothDrawing = !bSmoothDrawing;
-					smoothLabelEndTime = DXUTGetTime() + 2.0;
-					break;
+	case SDLK_i:
+		bSmoothDrawing = !bSmoothDrawing;
+		smoothLabelEndTime = DXUTGetTime() + 2.0;
+		break;
 #endif
 
-				case SDLK_r:
+	case SDLK_r:
 #ifdef USE_SDL2
-					if (event.key.repeat) break;	// turn once only while the key is held
+		if (repeat) break;	// turn once only while the key is held
 #endif
-					if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
-					break;
+		if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
+		break;
 
-				case SDLK_o:
-					bPaused = FALSE;
-					break;
+	case SDLK_o:
+		bPaused = FALSE;
+		break;
 
-				case SDLK_p:
-					bPaused = TRUE;
-					break;
+	case SDLK_p:
+		bPaused = TRUE;
+		break;
 
-				case SDLK_z:
-					bNewGame = TRUE;		// for testing to try stopping car positioning bug
-					break;
+	case SDLK_z:
+		bNewGame = TRUE;		// for testing to try stopping car positioning bug
+		break;
 
-				// controls for Car Behaviour, Player 1
-				case SDLK_LEFT:
-					lastInput |= KEY_P1_LEFT;
-					break;
+	// controls for Car Behaviour, Player 1
+	case SDLK_LEFT:
+		lastInput |= KEY_P1_LEFT;
+		break;
 
-				case SDLK_RIGHT:
-					lastInput |= KEY_P1_RIGHT;
-					break;
+	case SDLK_RIGHT:
+		lastInput |= KEY_P1_RIGHT;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_RCTRL:
+	case SDLK_RCTRL:
 #else
-				case SDLK_SPACE:
-				case SDLK_RSHIFT:
-				case SDLK_LSHIFT:
+	case SDLK_SPACE:
+	case SDLK_RSHIFT:
+	case SDLK_LSHIFT:
 #endif
-					lastInput |= KEY_P1_BOOST;
-					break;
+		lastInput |= KEY_P1_BOOST;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_END:
+	case SDLK_END:
 #else
-				case SDLK_DOWN:
+	case SDLK_DOWN:
 #endif
-					lastInput |= KEY_P1_BRAKE;
-					break;
+		lastInput |= KEY_P1_BRAKE;
+		break;
 
 #if defined(PANDORA) || defined(PYRA)
-				case SDLK_PAGEDOWN:
+	case SDLK_PAGEDOWN:
 #else
-				case SDLK_UP:
+	case SDLK_UP:
 #endif
-					lastInput |= KEY_P1_ACCEL;
-					break;
+		lastInput |= KEY_P1_ACCEL;
+		break;
 
-				case SDLK_ESCAPE:
-					return false;
-				}
-            break;
-        case SDL_KEYUP:
-			keyPress = 0;
-            switch( event.key.keysym.sym ) {
-				// controls for Car Behaviour, Player 1
-				case SDLK_LEFT:
-					lastInput &= ~KEY_P1_LEFT;
-					break;
-
-				case SDLK_RIGHT:
-					lastInput &= ~KEY_P1_RIGHT;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_RCTRL:
-#else
-				case SDLK_SPACE:
-				case SDLK_RSHIFT:
-				case SDLK_LSHIFT:
-#endif
-					lastInput &= ~KEY_P1_BOOST;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_END:
-#else
-				case SDLK_DOWN:
-#endif
-					lastInput &= ~KEY_P1_BRAKE;
-					break;
-
-#if defined(PANDORA) || defined(PYRA)
-				case SDLK_PAGEDOWN:
-#else
-				case SDLK_UP:
-#endif
-					lastInput &= ~KEY_P1_ACCEL;
-					break;
-				}
-			break;
-#ifdef USE_SDL2
-        case SDL_WINDOWEVENT:
-            if( event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                event.window.event == SDL_WINDOWEVENT_RESIZED )
-            {
-                int width = event.window.data1;
-                int height = event.window.data2;
-                PlatformKeepAspect( &width, &height, wideScreen != 0 );
-                int drawable_width, drawable_height;
-                PlatformDrawableSize( &drawable_width, &drawable_height );
-                renderer->Resize( drawable_width, drawable_height );
-            }
-            break;
-#endif
-        case SDL_QUIT:
-            return false;
-        }
-    }
+	case SDLK_ESCAPE:
+		return false;
+	}
 	return true;
 }
+
+// A key let go
+void GameKeyUp( UINT key )
+{
+	keyPress = 0;
+	switch( key ) {
+	// controls for Car Behaviour, Player 1
+	case SDLK_LEFT:
+		lastInput &= ~KEY_P1_LEFT;
+		break;
+
+	case SDLK_RIGHT:
+		lastInput &= ~KEY_P1_RIGHT;
+		break;
+
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_RCTRL:
+#else
+	case SDLK_SPACE:
+	case SDLK_RSHIFT:
+	case SDLK_LSHIFT:
+#endif
+		lastInput &= ~KEY_P1_BOOST;
+		break;
+
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_END:
+#else
+	case SDLK_DOWN:
+#endif
+		lastInput &= ~KEY_P1_BRAKE;
+		break;
+
+#if defined(PANDORA) || defined(PYRA)
+	case SDLK_PAGEDOWN:
+#else
+	case SDLK_UP:
+#endif
+		lastInput &= ~KEY_P1_ACCEL;
+		break;
+	}
+}
+
+#ifdef USE_SDL2
+// The window has a new size: the size in pixels to draw at
+void GameWindowResized( int drawable_width, int drawable_height )
+{
+	renderer->Resize( drawable_width, drawable_height );
+}
+#endif
 
 // Apply a new drawable size to the OpenGL viewport, 2D coordinate system and
 // 3D projection. This mirrors what OnResetDevice() does on Windows when the
