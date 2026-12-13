@@ -20,6 +20,8 @@ cmake --build build -j
 Useful options:
 
 - `STUNT_SDL2=ON` uses SDL2 instead of SDL 1.2 (default: SDL 1.2)
+- `STUNT_SDL3=ON` uses SDL 3 and SDL3_ttf instead (packages `libsdl3-dev`
+  and `libsdl3-ttf-dev`); everything the SDL2 build does, it does too
 - `STUNT_GLES=ON` uses OpenGL ES instead of desktop OpenGL
 - `STUNT_32BIT=ON` builds a 32-bit executable
 - `-DCMAKE_BUILD_TYPE=Debug|Release|Profile` selects the build configuration
@@ -38,7 +40,8 @@ open build/StuntCarRacer.app
 ```
 
 This makes an app with the data files inside. It still needs the Homebrew
-libraries to run. It always uses SDL2. Tested on Apple Silicon.
+libraries to run. It uses SDL2; for SDL 3, `brew install sdl3 sdl3_ttf`
+and add `-DSTUNT_SDL3=ON`. Tested on Apple Silicon.
 
 Cmd+Return switches full screen on and off.
 
