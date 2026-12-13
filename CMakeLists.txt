@@ -136,6 +136,7 @@ else()
         sound_openal.cpp
         platform/gamepad.cpp
         platform/paths.cpp
+        platform/window.cpp
         render/classic_renderer.cpp
         render/hires_renderer.cpp
         render/renderers.cpp
@@ -146,6 +147,7 @@ else()
         dx_linux.h
         platform/gamepad.h
         platform/paths.h
+        platform/window.h
         render/IRenderer.h
         audio/IAudio.h
     )
