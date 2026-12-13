@@ -135,6 +135,7 @@ else()
         dx_linux.cpp
         sound_openal.cpp
         platform/gamepad.cpp
+        platform/paths.cpp
         render/classic_renderer.cpp
         render/hires_renderer.cpp
         render/renderers.cpp
@@ -144,6 +145,7 @@ else()
     list(APPEND STUNT_HEADERS
         dx_linux.h
         platform/gamepad.h
+        platform/paths.h
         render/IRenderer.h
         audio/IAudio.h
     )
