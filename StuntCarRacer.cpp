@@ -2697,7 +2697,7 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
-		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
+		printf("\t--renderer=<name>\tWhat draws the game: classic, hires or stub\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
 		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
@@ -2729,7 +2729,7 @@ int main(int argc, const char** argv)
 		if (!audioName) audioName = "silent";	// no sound
 	}
 #endif
-	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display };
+	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display, renderer->UsesOpenGL() };
 	int screenW, screenH;
 	PlatformCreateWindow( maintitle, windowOptions, &screenW, &screenH );
 	// Choose the logical layout from the window aspect ratio. The Windows build

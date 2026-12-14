@@ -273,6 +273,7 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
             # Shaders are compiled by tools/build_shaders.sh into render/gpu/shaders_generated.h
             list(APPEND STUNT_PLATFORM_DEFINITIONS USE_GPU)
             target_sources(stuntcarracer PRIVATE
+                render/gpu/gpu_renderer.cpp
                 render/gpu/gpu_shaders.cpp
                 render/gpu/gpu_shaders.h
                 render/gpu/shaders_generated.h)
