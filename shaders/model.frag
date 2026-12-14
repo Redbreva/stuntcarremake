@@ -181,9 +181,10 @@ void main()
 			on = state.y > which - 2.0 + 0.5;
 			light = vec3(1.0, 0.1, 0.06);
 		}
-		// lit: bright, whiter at the centre; unlit: a dark lens tinted by its colour, catching a little light
-		float centre = clamp(dot(normalize(inNormal), v), 0.0, 1.0);
-		vec3 lens = on ? light * 0.6 + vec3(0.1) * pow(centre, 4.0) : light * 0.06 + vec3(0.025) * centre;
+		// lit: its colour at the centre, darker towards the rim; unlit: a dark lens tinted by its colour.
+		// (abs: the domes' normals may face either way)
+		float centre = abs(dot(normalize(inNormal), v));
+		vec3 lens = on ? light * 0.6 * mix(0.2, 1.0, smoothstep(0.25, 0.95, centre)) : light * 0.06 + vec3(0.025) * centre;
 		outColour = vec4(lens, 1.0);
 		return;
 	}
