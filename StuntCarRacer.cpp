@@ -46,6 +46,7 @@
 #include "platform/window.h"
 #include "platform/input.h"
 #include "platform/timing.h"
+#include "platform/frame_stats.h"
 #endif
 #include "core/replay.h"
 
@@ -1439,7 +1440,9 @@ void RenderText( double fTime )
 		txtHelper.DrawTextLine( DXUTGetDeviceStats() );
 #else
 		
-		txtHelper.DrawFormattedTextLine( L"fTime: %0.1f  sin(fTime): %0.4f", fTime, sin(fTime) );
+		// PlatformSwap draws the frame stats over the picture (platform/frame_stats.cpp): leave room
+		txtHelper.DrawTextLine( L"" );
+		txtHelper.DrawTextLine( L"" );
 #endif
 
 #if defined(DEBUG) || defined(_DEBUG)
@@ -1816,6 +1819,9 @@ static void FinishGameTick( double fTime )
 		break;
 	}
 	bMoveFlames = TRUE;
+#ifdef linux
+	FrameStatsTick();
+#endif
 }
 
 
@@ -2653,6 +2659,8 @@ int main(int argc, const char** argv)
 			exit(1);
 		}
 #endif
+		else if(!strcmp(argv[i], "--fps"))
+			bShowStats = TRUE;
 		else if(!strncmp(argv[i], "--renderer=", 11))
 			rendererName = argv[i] + 11;
 		else if(!strncmp(argv[i], "--audio=", 8))
@@ -2687,6 +2695,7 @@ int main(int argc, const char** argv)
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
+		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");

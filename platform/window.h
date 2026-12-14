@@ -33,6 +33,9 @@ void PlatformKeepAspect( int *width, int *height, bool wide );
 // Milliseconds between screen refreshes
 double PlatformRefreshPeriod();
 
+// The name of the screen the window is on, or NULL
+const char *PlatformDisplayName();
+
 int PlatformGetSwapInterval();
 void PlatformSetSwapInterval( int interval );
 #endif
