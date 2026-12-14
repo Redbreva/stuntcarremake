@@ -2534,7 +2534,7 @@ bool run = true;
 		SmoothTick();
 		RecordGameStep( bFrameMoved, INITIALISE_PLAYER || bNewGame );
 		if (bSmoothPicture)
-			FinishGameTick( fTime );
+			FinishGameTick( DXUTGetTime() );	// the game's clock, as in the normal loop: replays run on a tick clock
 
 		*nextTick += static_cast<Uint32>(tickLength);
 		pictureTime -= tickLength;
