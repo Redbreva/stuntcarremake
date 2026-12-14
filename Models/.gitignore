@@ -3,3 +3,4 @@
 __pycache__/
 # screenshots dropped here while reviewing
 Screenshot*.png
+.DS_Store

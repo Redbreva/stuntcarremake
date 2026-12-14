@@ -715,13 +715,13 @@ def build_rollcage_and_bumpers(mats):
 
 
 def build_spoiler(mats):
-    """Low, wide inverted NACA aerofoil rear spoiler just above rear tyres."""
+    """Low, wide inverted NACA aerofoil rear spoiler, 12 cm above the rear tyres (raised 7 cm on 2026-12-14)."""
     parts = []
     chord = 34.0
     span = 81.0
     lead = -112.0
     tilt = 0.22
-    rear_wheel_top_y = -40.5 + 29.0 * 2.0 + 5.0  # -11.5 + 29 + 5 = 22.5 cm
+    rear_wheel_top_y = -40.5 + 29.0 * 2.0 + 12.0  # -11.5 + 29 + 12 = 29.5 cm
     base = rear_wheel_top_y
 
     def aerofoil_ring(xg):
@@ -766,8 +766,9 @@ def build_spoiler(mats):
     for s in (-1, 1):
         ep_c = g2b(s * (span + 0.8), base + 3.0, lead - chord * 0.5 - 1.0)
         parts.append(create_rounded_box(f"SpoilerEndplate_{s}", ep_c, (0.007, chord * 0.005 + 0.020, 0.045), 0.005, mats["paint_body"], segments=2))
-        pylon_c = g2b(s * 16.0, base - 9.0, lead - chord * 0.5)
-        parts.append(create_rounded_box(f"SpoilerPylon_{s}", pylon_c, (0.010, 0.080, 0.100), 0.008, mats["carbon_aero"], segments=1))
+        # (reaching down to the tail at the same place as before the wing was raised)
+        pylon_c = g2b(s * 16.0, base - 12.5, lead - chord * 0.5)
+        parts.append(create_rounded_box(f"SpoilerPylon_{s}", pylon_c, (0.010, 0.080, 0.135), 0.008, mats["carbon_aero"], segments=1))
 
     return parts
 

@@ -216,11 +216,11 @@ void BuildCarModel( CarModel &car, bool superLeague )
 	// Bumpers
 	b.CurvedTube( { V( -15, -17, 160 ), V( -12, -15, 175 ), V( 0, -14, 178 ), V( 12, -15, 175 ), V( 15, -17, 160 ) }, 6, 1.8f, 12, CHROME, true, true );
 	b.CurvedTube( { V( -22, -14, -146 ), V( -20, -10, -160 ), V( 0, -9, -164 ), V( 20, -10, -160 ), V( 22, -14, -146 ) }, 6, 1.8f, 12, CHROME, true, true );
-	// A low spoiler: an upside-down wing section (it pushes down), its trailing edge raised, just
-	// clear of the rear tyres' tops and as wide as they are, on two pylons from the tail
+	// A low spoiler: an upside-down wing section (it pushes down), its trailing edge raised, a little
+	// above the rear tyres' tops and as wide as they are, on two pylons from the tail
 	{
 		const float chord = 34.0f, span = 81.0f, lead = -112.0f, tilt = 0.22f;
-		const float base = car.wheelCentre[2].y + rearR + 5.0f;
+		const float base = car.wheelCentre[2].y + rearR + 12.0f;
 		auto aerofoil = [&]( float x )
 		{
 			std::vector<V> ring;
@@ -253,7 +253,7 @@ void BuildCarModel( CarModel &car, bool superLeague )
 		}
 		// two pylons down onto the tail
 		for (int s = -1; s <= 1; s += 2)
-			b.RoundedBox( V( s * 16.0f, base - 9.0f, lead - chord * 0.5f ), V( 1.0f, 10.0f, 8.0f ), 0.8f, CARBON, 1 );
+			b.RoundedBox( V( s * 16.0f, base - 12.5f, lead - chord * 0.5f ), V( 1.0f, 13.5f, 8.0f ), 0.8f, CARBON, 1 );
 	}
 
 	// tail lights
