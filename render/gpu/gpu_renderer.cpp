@@ -34,7 +34,6 @@ namespace {
 // Colours, as 0xRRGGBB
 // The ground: the classic ground colour (SCR_BASE_COLOUR + 13, 0x777755), made greener: grass in a heatwave
 const unsigned GROUND = 0x7a8f4c;
-const unsigned PLAYER_CAR = 0xcc0044, OPPONENT_CAR = 0x4400cc;	// the classic cars' main colours
 
 // The track's colours: the game's palette from SCR_BASE_COLOUR on (StuntCarRacer.cpp, SCPalette).
 // The track pieces hold indexes into it (TRACK_PIECE roadColour, sidesColour).
@@ -139,6 +138,22 @@ SolidVertex Mix( const SolidVertex &a, const SolidVertex &b, float amount )
 	return v;
 }
 
+// A triangle, with its normal
+void AddTriangle( SolidVertex *&out, SolidVertex a, SolidVertex b, SolidVertex c )
+{
+	glm::vec3 n = glm::cross( glm::vec3( b.x - a.x, b.y - a.y, b.z - a.z ), glm::vec3( c.x - a.x, c.y - a.y, c.z - a.z ) );
+	float length = glm::length( n );
+	n = length > 1e-6f ? n / length : glm::vec3( 0.0f, 1.0f, 0.0f );
+	SolidVertex *corners[3] = { &a, &b, &c };
+	for (int k = 0; k < 3; k++)
+	{
+		corners[k]->nx = n.x;
+		corners[k]->ny = n.y;
+		corners[k]->nz = n.z;
+	}
+	*out++ = a; *out++ = b; *out++ = c;
+}
+
 // Two triangles for the quad a b c d, with the quad's normal
 void AddQuad( SolidVertex *&out, SolidVertex a, SolidVertex b, SolidVertex c, SolidVertex d )
 {
@@ -217,7 +232,8 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUSampleCount sampleCount;
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
 	Uint32 targetWidth, targetHeight;
-	Mesh sky, ground, track, playerCar, opponentCar;
+	Mesh sky, ground, track, car;
+	bool carBuiltSuperLeague;
 	long trackBuiltFor;							// race.track the track mesh is for, -2 if none
 	bool trackBuiltSuperLeague;
 	SDL_GPUSampler *sampler;
@@ -234,13 +250,13 @@ struct GpuRenderer : public IRenderer
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
-		trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
+		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), font( NULL ), fontSize( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
 	{
 		statsLines[0] = statsLines[1] = NULL;
 		Mesh none = { NULL, 0 };
-		sky = ground = track = playerCar = opponentCar = none;
+		sky = ground = track = car = none;
 	}
 
 	bool UsesOpenGL( void ) { return false; }
@@ -292,7 +308,7 @@ struct GpuRenderer : public IRenderer
 		if (groundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, groundPipeline );
 		if (solidPipeline) SDL_ReleaseGPUGraphicsPipeline( device, solidPipeline );
 		if (trackPipeline) SDL_ReleaseGPUGraphicsPipeline( device, trackPipeline );
-		Mesh *meshes[] = { &sky, &ground, &track, &playerCar, &opponentCar };
+		Mesh *meshes[] = { &sky, &ground, &track, &car };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -498,21 +514,63 @@ struct GpuRenderer : public IRenderer
 		mesh.vertices = 0;
 	}
 
-	// A box the size of a car (for now)
-	Mesh BoxMesh( unsigned rgb )
+	// The car, as the classic one (Car.cpp, CreateCarInVB): a wedge between its wheels, in the same
+	// colours, both cars alike. The wheels are round here, where the classic draws them as squares:
+	// tyres the size of those squares, centred on them, with a hub on the outside.
+	void UpdateCar( bool superLeague )
 	{
-		const float w = CAR_WIDTH / 2, h = CAR_HEIGHT / 2, l = CAR_LENGTH / 2;
-		const float v[8][3] = { {-w,-h,-l}, {w,-h,-l}, {w,h,-l}, {-w,h,-l}, {-w,-h,l}, {w,-h,l}, {w,h,l}, {-w,h,l} };
-		const int faces[6][4] = { {0,1,2,3}, {4,5,6,7}, {0,1,5,4}, {3,2,6,7}, {0,3,7,4}, {1,2,6,5} };
-		SolidVertex vertices[36], *out = vertices;
-		for (int f = 0; f < 6; f++)
+		if (car.buffer && superLeague == carBuiltSuperLeague)
+			return;
+		ReleaseMesh( car );
+		carBuiltSuperLeague = superLeague;
+
+		const float W = CAR_WIDTH, H = CAR_HEIGHT, L = CAR_LENGTH;
+		const float body[8][3] = {
+			{ -W / 4, -H / 8, -L / 2 }, { -3 * W / 16, H / 4, -L / 2 }, { 3 * W / 16, H / 4, -L / 2 }, { W / 4, -H / 8, -L / 2 },	// rear
+			{ -W / 4, -H / 8, L / 2 }, { -W / 4, 0, L / 2 }, { W / 4, 0, L / 2 }, { W / 4, -H / 8, L / 2 } };						// front
+		unsigned sides = TrackColour( SCR_BASE + (superLeague ? 21 : 12) );
+		unsigned ends = TrackColour( SCR_BASE + (superLeague ? 20 : 10) );
+		unsigned top = TrackColour( SCR_BASE + 15 );
+		unsigned bottom = TrackColour( SCR_BASE + (superLeague ? 19 : 9) );
+		const unsigned TYRE = 0x1c1c1e, HUB = 0x8c8c90;
+
+		const int SEGMENTS = 20;
+		SolidVertex vertices[36 + 4 * SEGMENTS * 18], *out = vertices;	// body; per wheel segment: tread, inside, hub, ring
+		SolidVertex b[8];
+		for (int k = 0; k < 8; k++)
+			b[k] = MakeVertex( body[k][0], body[k][1], body[k][2], 0 );
+		AddQuad( out, Recolour( b[4], sides ), Recolour( b[5], sides ), Recolour( b[1], sides ), Recolour( b[0], sides ) );	// left
+		AddQuad( out, Recolour( b[3], sides ), Recolour( b[2], sides ), Recolour( b[6], sides ), Recolour( b[7], sides ) );	// right
+		AddQuad( out, Recolour( b[0], ends ), Recolour( b[1], ends ), Recolour( b[2], ends ), Recolour( b[3], ends ) );		// back
+		AddQuad( out, Recolour( b[7], ends ), Recolour( b[6], ends ), Recolour( b[5], ends ), Recolour( b[4], ends ) );		// front
+		AddQuad( out, Recolour( b[1], top ), Recolour( b[5], top ), Recolour( b[6], top ), Recolour( b[2], top ) );			// top
+		AddQuad( out, Recolour( b[3], bottom ), Recolour( b[7], bottom ), Recolour( b[4], bottom ), Recolour( b[0], bottom ) );	// bottom
+
+		// Wheels: across x from inner to outer, centred at height -H/8, radius H/8
+		const float radius = H / 8, centreY = -H / 8;
+		for (int w = 0; w < 4; w++)
 		{
-			SolidVertex c[4];
-			for (int k = 0; k < 4; k++)
-				c[k] = MakeVertex( v[faces[f][k]][0], v[faces[f][k]][1], v[faces[f][k]][2], rgb );
-			AddQuad( out, c[0], c[1], c[2], c[3] );
+			float side = (w & 1) ? 1.0f : -1.0f;
+			float inner = side * W / 4, outer = side * W / 2;
+			float z = (w & 2) ? L / 2 : -L / 2;
+			SolidVertex innerCentre = MakeVertex( inner, centreY, z, TYRE ), outerCentre = MakeVertex( outer, centreY, z, HUB );
+			for (int s = 0; s < SEGMENTS; s++)
+			{
+				float a0 = 2 * kPi * s / SEGMENTS, a1 = 2 * kPi * (s + 1) / SEGMENTS;
+				float y0 = centreY + radius * cosf( a0 ), z0 = z + radius * sinf( a0 );
+				float y1 = centreY + radius * cosf( a1 ), z1 = z + radius * sinf( a1 );
+				AddQuad( out, MakeVertex( inner, y0, z0, TYRE ), MakeVertex( outer, y0, z0, TYRE ),
+						 MakeVertex( outer, y1, z1, TYRE ), MakeVertex( inner, y1, z1, TYRE ) );				// tread
+				AddTriangle( out, innerCentre, MakeVertex( inner, y1, z1, TYRE ), MakeVertex( inner, y0, z0, TYRE ) );
+				// the outside: the hub, and a ring of tyre round it
+				float hy0 = centreY + 0.55f * radius * cosf( a0 ), hz0 = z + 0.55f * radius * sinf( a0 );
+				float hy1 = centreY + 0.55f * radius * cosf( a1 ), hz1 = z + 0.55f * radius * sinf( a1 );
+				AddTriangle( out, outerCentre, MakeVertex( outer, hy0, hz0, HUB ), MakeVertex( outer, hy1, hz1, HUB ) );
+				AddQuad( out, MakeVertex( outer, hy0, hz0, TYRE ), MakeVertex( outer, y0, z0, TYRE ),
+						 MakeVertex( outer, y1, z1, TYRE ), MakeVertex( outer, hy1, hz1, TYRE ) );
+			}
 		}
-		return UploadMesh( vertices, 36 );
+		car = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
 	}
 
 	void CreateStaticMeshes( void )
@@ -528,8 +586,6 @@ struct GpuRenderer : public IRenderer
 				 MakeVertex( WORLD_SIZE, 1.0f, WORLD_SIZE, GROUND ), MakeVertex( -WORLD_SIZE, 1.0f, WORLD_SIZE, GROUND ) );
 		ground = UploadMesh( gr, 6 );
 
-		playerCar = BoxMesh( PLAYER_CAR );
-		opponentCar = BoxMesh( OPPONENT_CAR );
 	}
 
 	// The track, from the game's track pieces: each piece has four corners per cross-section
@@ -794,6 +850,7 @@ struct GpuRenderer : public IRenderer
 		ApplySwapInterval();
 		UpdateFont();
 		UpdateTrack( state );
+		UpdateCar( state.race.super_league );
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
@@ -873,9 +930,9 @@ struct GpuRenderer : public IRenderer
 		if (state.race.track >= 0)
 			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, LIGHT );
 		if (poses.racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
-			DrawMesh( cmd, pass, solidPipeline, opponentCar, viewProjection, CarMatrix( identity, poses.opponent, CAR_HEIGHT / 4 ), LIGHT );
+			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, CarMatrix( identity, poses.opponent, CAR_HEIGHT / 4 ), LIGHT );
 		if (poses.racing && state.camera.outside)
-			DrawMesh( cmd, pass, solidPipeline, playerCar, viewProjection, CarMatrix( identity, poses.player, CAR_HEIGHT / 3 ), LIGHT );
+			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, CarMatrix( identity, poses.player, CAR_HEIGHT / 3 ), LIGHT );
 
 		const float yellow[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
 		DrawText( cmd, pass, draws, textDraws, yellow );
