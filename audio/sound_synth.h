@@ -49,19 +49,17 @@ public:
 	void Render( float *out, int count );
 
 private:
-	struct Resonator		// a ringing mode: a two-pole filter
+	struct Band				// a broad band-pass (a state-variable filter), for coloured noise
 	{
-		float a1, a2, y1, y2, gain;
-		void Set( float hz, float decaySeconds, float rate, float g );
+		float f, damp, low, band;
+		void Set( float hz, float q, float rate );
 		float Step( float in );
 	};
-	enum { MODES = 7, VOICES = 12 };
+	enum { VOICES = 12 };
 	struct Voice
 	{
 		SoundEffect effect;
-		float age, strength, phase, lp, hp, body, click;
-		Resonator modes[MODES];
-		int modeCount;
+		float age, strength, phase, lp, hp, body, click, grain, grainLp, crumple;
 		bool active;
 	};
 
@@ -74,8 +72,8 @@ private:
 	Voice voices[VOICES];
 
 	// the lasting sounds' filters
-	float skidPhase, skidWobble, skidRough, scrapeLp, offLp1, offLp2, windLp1, windLp2;
-	Resonator scrapeModes[3], gravelMode;
+	float skidWobble, skidRough, scrapeLp, scrapeLp2, sparkLp, offLp1, offLp2, gravelLp, windLp1, windLp2;
+	Band skidBand;
 
 	float Noise( void );
 	float RenderVoice( Voice &v, float dt );

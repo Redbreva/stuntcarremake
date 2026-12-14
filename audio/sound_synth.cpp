@@ -14,24 +14,17 @@ namespace {
 
 const float PI = 3.14159265f;
 
-// How long each knock lasts (s), and the metal's ringing modes for those that have them:
-// frequencies (Hz) and how long each rings (s). Uneven spacing, as in bent tube and panels.
-const float LENGTH[EFFECT_COUNT] = { 0.5f, 1.2f, 0.6f, 0.45f };
-// (short rings, and many of them, so they crunch rather than chime)
-const float SMASH_HZ[7] = { 433.0f, 761.0f, 1187.0f, 1733.0f, 2390.0f, 3170.0f, 4410.0f };
-const float SMASH_RING[7] = { 0.16f, 0.14f, 0.12f, 0.1f, 0.09f, 0.08f, 0.07f };
-const float HIT_HZ[3] = { 517.0f, 1290.0f, 2710.0f };
-const float HIT_RING[3] = { 0.07f, 0.06f, 0.05f };
-// A landing has no ringing at all: a thud through the tyres and the chassis, and the suspension
+// How long each knock lasts (s). Nothing here rings: ringing modes, however short, made the
+// knocks sound like pans being hit, so every sound is shaped noise with no note in it.
+const float LENGTH[EFFECT_COUNT] = { 0.5f, 0.7f, 0.5f, 0.45f };
+// A landing: a thud through the tyres and the chassis, and the suspension
 // clunking at the bottom of its travel and again as it comes back (s after the landing)
 const float CLUNK_AGAIN = 0.075f;
 // A landing soon after another (the game repeats its sound while the car stays down hard) is quieter
 const float LANDING_REPEAT = 0.25f, LANDING_REPEAT_STRENGTH = 0.3f;
-const float CREAK_HZ[3] = { 620.0f, 1310.0f, 2050.0f };
-const float CREAK_RING[3] = { 0.08f, 0.06f, 0.05f };
 
 // How loud each knock is, against the engine
-const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 0.22f, 0.4f, 0.2f };
+const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 1.6f, 2.0f, 0.9f };
 
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
@@ -44,37 +37,32 @@ float Ease( float now, float target, float dt )
 
 }
 
-void SoundSynth::Resonator::Set( float hz, float decaySeconds, float rate, float g )
+void SoundSynth::Band::Set( float hz, float q, float rate )
 {
-	float r = expf( -1.0f / (decaySeconds * rate) * 6.9f );		// down 60 dB over the decay
-	a1 = 2.0f * r * cosf( 2.0f * PI * hz / rate );
-	a2 = -r * r;
-	y1 = y2 = 0.0f;
-	gain = g;
+	f = 2.0f * sinf( PI * hz / rate );
+	damp = 1.0f / q;
 }
 
-float SoundSynth::Resonator::Step( float in )
+float SoundSynth::Band::Step( float in )
 {
-	float y = in + a1 * y1 + a2 * y2;
-	y2 = y1;
-	y1 = y;
-	return y * gain;
+	low += f * band;
+	float high = in - low - damp * band;
+	band += f * high;
+	return band;
 }
 
 SoundSynth::SoundSynth( float sampleRate )
 	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), engineLevel( 0.0f ), sinceLanding( 1.0f ),
-	  skidPhase( 0 ), skidWobble( 0 ), skidRough( 0 ), scrapeLp( 0 ), offLp1( 0 ), offLp2( 0 ),
-	  windLp1( 0 ), windLp2( 0 )
+	  skidWobble( 0 ), skidRough( 0 ), scrapeLp( 0 ), scrapeLp2( 0 ), sparkLp( 0 ), offLp1( 0 ), offLp2( 0 ),
+	  gravelLp( 0 ), windLp1( 0 ), windLp2( 0 )
 {
 	memset( &target, 0, sizeof(target) );
 	target.rpm = 850.0f;
 	now = target;
 	for (int i = 0; i < VOICES; i++)
 		voices[i].active = false;
-	const float scrapeHz[3] = { 2400.0f, 3700.0f, 5200.0f };
-	for (int i = 0; i < 3; i++)
-		scrapeModes[i].Set( scrapeHz[i], 0.015f, rate, 0.03f );
-	gravelMode.Set( 1500.0f, 0.02f, rate, 0.15f );
+	skidBand.low = skidBand.band = 0.0f;
+	skidBand.Set( 1100.0f, 1.2f, rate );
 }
 
 float SoundSynth::Noise( void )
@@ -107,35 +95,13 @@ void SoundSynth::Trigger( SoundEffect effect, float strength )
 	v->age = 0.0f;
 	v->strength = strength;
 	v->phase = 0.0f;
-	v->lp = v->hp = v->body = v->click = 0.0f;
+	v->lp = v->hp = v->body = v->click = v->grain = v->grainLp = v->crumple = 0.0f;
 	v->active = true;
-	v->modeCount = 0;
-	// each knock a little different
-	float spread = 1.0f + 0.06f * Noise();
-	switch (effect)
-	{
-	case EFFECT_SMASH:
-		for (int i = 0; i < 7; i++)
-			v->modes[v->modeCount++].Set( SMASH_HZ[i] * spread, SMASH_RING[i], rate, 0.02f );
-		break;
-	case EFFECT_HIT_CAR:
-		for (int i = 0; i < 3; i++)
-			v->modes[v->modeCount++].Set( HIT_HZ[i] * spread, HIT_RING[i], rate, 0.05f );
-		break;
-	case EFFECT_LANDING:
-		break;
-	case EFFECT_CREAK:
-		for (int i = 0; i < 3; i++)
-			v->modes[v->modeCount++].Set( CREAK_HZ[i] * spread, CREAK_RING[i], rate, 0.06f );
-		break;
-	default:
-		break;
-	}
 }
 
 float SoundSynth::RenderVoice( Voice &v, float dt )
 {
-	float t = v.age, out = 0.0f, excite = 0.0f;
+	float t = v.age, out = 0.0f;
 	switch (v.effect)
 	{
 	case EFFECT_LANDING:
@@ -156,36 +122,42 @@ float SoundSynth::RenderVoice( Voice &v, float dt )
 		float clunk = (t < 0.006f ? 1.0f : 0.0f) + (t >= CLUNK_AGAIN && t < CLUNK_AGAIN + 0.005f ? 0.5f : 0.0f);
 		v.click += (Noise() * clunk - v.click) * 0.2f;
 		out += v.click * (v.effect == EFFECT_LANDING ? 0.5f : 0.3f);
-		// metal: a short burst into the modes, and for the smash a crunch of fragments
-		excite = Noise() * expf( -t / 0.012f );
-		if (v.effect == EFFECT_SMASH)
+		if (v.effect != EFFECT_LANDING)
 		{
-			float crunch = t < 0.35f ? expf( -t / 0.12f ) : 0.0f;
-			if (Noise() > 1.0f - 0.08f * crunch)
-				excite += Noise() * 2.0f;
-			out += (Noise() * crunch - v.click) * 0.08f;
+			// Panels crumpling: noise, dulled, its loudness lurching at random, and fragments:
+			// clicks at random moments, thinning out. None of it has a pitch.
+			float length = v.effect == EFFECT_SMASH ? 0.16f : 0.06f;
+			float env = expf( -t / length );
+			if (Noise() > 0.995f)
+				v.crumple = 0.3f + 0.7f * (Noise() * 0.5f + 0.5f);
+			v.crumple *= 0.9995f;
+			v.grainLp += (Noise() - v.grainLp) * 0.3f;
+			out += v.grainLp * env * (0.25f + 0.5f * v.crumple) * 0.5f;
+			if (Noise() > 1.0f - 0.01f * env)
+				v.grain = Noise();
+			v.grain *= 0.97f;		// each fragment a few ms long
+			out += v.grain * env * 0.4f;
 		}
 		break;
 	}
 	case EFFECT_CREAK:
 	{
-		// stick and slip: a rough pulse train, its pitch wandering down, through the frame's modes
-		float hz = 150.0f + 40.0f * sinf( 2.0f * PI * 6.0f * t ) - 60.0f * t;
-		v.phase += hz * dt;
-		float env = (t < 0.03f ? t / 0.03f : expf( -(t - 0.03f) / 0.18f ));
-		if (v.phase >= 1.0f)
-		{
-			v.phase -= 1.0f;
-			excite = env * (0.7f + 0.3f * Noise());
-		}
-		excite += Noise() * env * 0.05f;
+		// The frame straining: a rough, uneven rasp, low and dull. The slips come at random
+		// moments, so there is no buzz with a pitch.
+		float env = (t < 0.03f ? t / 0.03f : expf( -(t - 0.03f) / 0.15f ));
+		float rateNow = 90.0f + 60.0f * (Noise() * 0.5f + 0.5f);
+		if (Noise() * 0.5f + 0.5f < rateNow * dt)
+			v.grain = 0.6f + 0.4f * Noise();
+		v.grain *= 0.85f;
+		float n = v.grain + Noise() * 0.08f;
+		v.lp += (n - v.lp) * 0.08f;
+		v.hp += (v.lp - v.hp) * 0.08f;
+		out += (v.lp * 0.6f + v.hp * 0.8f) * env * 1.5f;
 		break;
 	}
 	default:
 		break;
 	}
-	for (int m = 0; m < v.modeCount; m++)
-		out += v.modes[m].Step( excite );
 	v.age += dt;
 	if (v.age > LENGTH[v.effect])
 		v.active = false;
@@ -211,15 +183,15 @@ void SoundSynth::Render( float *out, int count )
 
 		float mix = 0.0f;
 
-		// the tyres squealing: a wavering tone and its roughness
+		// the tyres sliding: a broad band of noise, a hiss with a little squeal in it but no clear
+		// note, its loudness rough and its centre drifting
 		if (now.skid > 0.001f)
 		{
-			skidWobble += (Noise() * 40.0f - skidWobble) * 0.002f;
-			skidPhase += (880.0f + 180.0f * now.skid + skidWobble) * dt;
-			skidPhase -= floorf( skidPhase );
-			skidRough += (Noise() - skidRough) * 0.05f;
-			float tone = sinf( 2.0f * PI * skidPhase ) + 0.3f * sinf( 4.0f * PI * skidPhase );
-			mix += (tone * (0.6f + 0.8f * skidRough) + Noise() * 0.15f) * now.skid * 0.2f;
+			skidWobble += (Noise() - skidWobble) * 0.0005f;
+			skidRough += (Noise() - skidRough) * 0.02f;
+			skidBand.Set( 1000.0f + 250.0f * now.skid + 600.0f * skidWobble, 1.2f, rate );
+			float hiss = skidBand.Step( Noise() );
+			mix += hiss * (0.7f + 0.6f * skidRough) * now.skid * 0.26f;
 		}
 
 		// scraping along the edge: grinding noise, and sparks crackling
@@ -229,10 +201,9 @@ void SoundSynth::Render( float *out, int count )
 			scrapeLp += (n - scrapeLp) * (0.25f + 0.4f * now.speed);
 			float grind = n - scrapeLp;		// the higher part
 			float crackle = (Noise() > 0.985f - 0.01f * now.speed) ? Noise() * 3.0f : 0.0f;
-			float ring = 0.0f;
-			for (int m = 0; m < 3; m++)
-				ring += scrapeModes[m].Step( grind * 0.3f + crackle );
-			mix += (grind * 0.25f + ring + crackle * 0.05f) * now.scrape * 0.3f;
+			scrapeLp2 += (grind - scrapeLp2) * 0.5f;		// the top taken off, so it doesn't hiss
+			sparkLp += (crackle - sparkLp) * 0.4f;
+			mix += (scrapeLp2 * 0.3f + sparkLp * 0.08f) * now.scrape * 0.5f;
 		}
 
 		// off the track: a low rumble, and gravel
@@ -242,7 +213,8 @@ void SoundSynth::Render( float *out, int count )
 			offLp1 += (n - offLp1) * 0.02f;
 			offLp2 += (offLp1 - offLp2) * 0.02f;
 			float stones = Noise() > 0.97f ? Noise() : 0.0f;
-			mix += (offLp2 * 3.0f + gravelMode.Step( stones )) * now.offRoad * 0.3f;
+			gravelLp += (stones - gravelLp) * 0.25f;
+			mix += (offLp2 * 3.0f + gravelLp * 0.6f) * now.offRoad * 0.45f;
 		}
 
 		// the wind, rising with speed
