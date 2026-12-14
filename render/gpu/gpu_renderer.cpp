@@ -354,6 +354,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUTexture *blankTexture;					// for the models' instruments sampler when there are none
 	SDL_GPUTexture *instruments, *instrumentsMsaa, *instrumentsDepth;	// the cockpit's display, drawn each picture
 	Mesh cockpitBody, cockpitWheel, cockpitArms;
+	Mesh damageLights;		// the strip of damage lights on the cockpit (BuildDamageLights)
 	CockpitModel cockpitModel;
 	bool cockpitBuiltSuperLeague;
 	FontLines dialFont, dialMidFont, dialSmallFont;	// the display's
@@ -404,7 +405,7 @@ struct GpuRenderer : public IRenderer
 		steeringTurn = 0.0f;
 		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
-		cockpitBody = cockpitWheel = cockpitArms = none;
+		cockpitBody = cockpitWheel = cockpitArms = damageLights = none;
 		cockpitBuiltSuperLeague = false;
 		dialFont = dialMidFont = dialSmallFont = noFont;
 		textLayer = ON_SCREEN;
@@ -492,7 +493,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &carFlame, &cockpitFlame, &cockpitSteering };
+		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -1539,12 +1540,16 @@ struct GpuRenderer : public IRenderer
 		ReleaseMesh( cockpitBody );
 		ReleaseMesh( cockpitWheel );
 		ReleaseMesh( cockpitArms );
+		ReleaseMesh( damageLights );
 		cockpitBuiltSuperLeague = superLeague;
 		if (!LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
 			BuildCockpitModel( cockpitModel, superLeague );
 		cockpitBody = UploadVertices( cockpitModel.body.data(), static_cast<Uint32>(cockpitModel.body.size()), sizeof(ModelVertex) );
 		cockpitWheel = UploadVertices( cockpitModel.wheel.data(), static_cast<Uint32>(cockpitModel.wheel.size()), sizeof(ModelVertex) );
 		cockpitArms = UploadVertices( cockpitModel.arms.data(), static_cast<Uint32>(cockpitModel.arms.size()), sizeof(ModelVertex) );
+		std::vector<ModelVertex> lights;
+		BuildDamageLights( lights );
+		damageLights = UploadVertices( lights.data(), static_cast<Uint32>(lights.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitFlame );
 		cockpitFlame = UploadVertices( cockpitModel.flame.data(), static_cast<Uint32>(cockpitModel.flame.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitSteering );
@@ -1725,6 +1730,8 @@ struct GpuRenderer : public IRenderer
 		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
 		for (int i = 0; i < count; i++)
 			DrawModel( cmd, pass, *parts[i].mesh, viewProjection, parts[i].model, i == 0 ? instruments : NULL );
+		if (damageLights.buffer)
+			DrawModel( cmd, pass, damageLights, viewProjection, eye, NULL );
 		if (p.boost_on)
 		{
 			ModelParams boost = params;

@@ -42,7 +42,7 @@ float SunlightCockpit( vec3 world, vec3 normal )
 
 const float PI = 3.14159265;
 const int PLAIN = 0, PAINT = 1, CHROME = 2, BRUSHED = 3, CAST = 4, TYRE = 5, CARBON = 6, PADDING = 7,
-		  DISPLAY = 8, EXHAUST = 9, FRAME = 10, RUBBER = 11, GLOW = 12, VISOR = 13, FOLIAGE = 14;
+		  DISPLAY = 8, EXHAUST = 9, FRAME = 10, RUBBER = 11, GLOW = 12, VISOR = 13, FOLIAGE = 14, LED = 15;
 
 // The normal tilted by a bump height (in model units) that varies over the surface, without
 // needing tangents: from how the position and the height change across the pixel
@@ -158,6 +158,33 @@ void main()
 	if (pattern == GLOW)
 	{
 		outColour = vec4(base, 1.0);
+		return;
+	}
+	if (pattern == LED)
+	{
+		// The damage lights (render/gpu/cockpit_model.cpp, BuildDamageLights). The crack's row fills
+		// green, amber, then red as the crack grows, and flashes when it's nearly across; the holes'
+		// row has a red light for each hole.
+		float which = inExtra.w;
+		bool on;
+		vec3 light;
+		if (which < 1.5)
+		{
+			float i = floor(which * 14.0 + 0.5);
+			on = state.x > 0.0 && state.x * 15.0 > i;
+			light = i < 8.0 ? vec3(0.25, 1.0, 0.3) : i < 12.0 ? vec3(1.0, 0.62, 0.08) : vec3(1.0, 0.12, 0.08);
+			if (state.x >= 0.8 && fract(state.w * 3.0) < 0.5)
+				on = false;
+		}
+		else
+		{
+			on = state.y > which - 2.0 + 0.5;
+			light = vec3(1.0, 0.1, 0.06);
+		}
+		// lit: bright, whiter at the centre; unlit: a dark lens tinted by its colour, catching a little light
+		float centre = clamp(dot(normalize(inNormal), v), 0.0, 1.0);
+		vec3 lens = on ? light * 1.4 + vec3(0.35) * pow(centre, 4.0) : light * 0.07 + vec3(0.03) * centre;
+		outColour = vec4(lens, 1.0);
 		return;
 	}
 	if (pattern == PAINT || pattern == FRAME)
