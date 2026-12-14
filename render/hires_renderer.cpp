@@ -198,8 +198,12 @@ struct HiResRenderer : public IRenderer
 		return glm::translate( m, glm::vec3( -camera.x, camera.y, -camera.z ) );
 	}
 
+	// Nothing is below the ground, so it leaves the depth buffer alone: with the classic
+	// near and far planes, the depth buffer can't tell it from the bottom of the track
+	// far away, and the edge between them flickered
 	void DrawGround( void )
 	{
+		glDepthMask( GL_FALSE );
 		Colour( 0x3c8c3c );
 		glBegin( GL_QUADS );
 		glVertex3f( -WORLD_SIZE, 1.0f, -WORLD_SIZE );
@@ -207,6 +211,7 @@ struct HiResRenderer : public IRenderer
 		glVertex3f( WORLD_SIZE, 1.0f, WORLD_SIZE );
 		glVertex3f( -WORLD_SIZE, 1.0f, WORLD_SIZE );
 		glEnd();
+		glDepthMask( GL_TRUE );
 	}
 
 	// Each piece has four corners per cross-section: 0 road left, 1 road right, 2 bottom left, 3 bottom right
