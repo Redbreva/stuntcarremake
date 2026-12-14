@@ -33,26 +33,87 @@ namespace {
 
 // Colours, as 0xRRGGBB
 const unsigned SKY_TOP = 0x3f6fc0, SKY_HORIZON = 0xa9c9ef;
-const unsigned GROUND = 0x3c8c3c;
-const unsigned ROAD_A = 0x707070, ROAD_B = 0x8a8a8a, START_LINE = 0xffffff, TRACK_SIDE = 0x6b4a2b;
-const unsigned PLAYER_CAR = 0xe02020, OPPONENT_CAR = 0x2050e0;
+const unsigned GROUND = 0x58a050;
+const unsigned PLAYER_CAR = 0xcc0044, OPPONENT_CAR = 0x4400cc;	// the classic cars' main colours
+
+// The track's colours: the game's palette from SCR_BASE_COLOUR on (StuntCarRacer.cpp, SCPalette).
+// The track pieces hold indexes into it (TRACK_PIECE roadColour, sidesColour).
+const int SCR_BASE = 26;
+const unsigned TRACK_PALETTE[22] =
+{
+	0x000000, 0x999977, 0xbbbb99, 0xffff00, 0x99bb33, 0x557777, 0x55bbff, 0x5599ff,
+	0x335577, 0x550000, 0x773333, 0x995555, 0xdd9999, 0x777755, 0xbbbbbb, 0xffffff,
+	0x333377, 0x779977, 0x559955, 0x000055, 0x333377, 0x9999dd,
+};
+unsigned TrackColour( int index )
+{
+	index -= SCR_BASE;
+	return (index >= 0 && index < 22) ? TRACK_PALETTE[index] : 0xff00ff;
+}
+// The road's edge lines alternate between these, segment by segment (as the classic road textures do)
+const unsigned ROAD_LINES[2] = { 0xffff00, 0x773333 };
+const float ROAD_LINE_WIDTH = 0.025f;		// of the road's width, each side
+
+// Lighting (solid.vert): towards the sun, how much light comes from all round, and how much from the sun
+const glm::vec4 SUN_DIRECTION = glm::vec4( glm::normalize( glm::vec3( 0.45f, -1.0f, 0.3f ) ), 0.0f );
+const glm::vec4 LIGHT = glm::vec4( 0.6f, 0.45f, 0.0f, 0.0f );
+const glm::vec4 NO_LIGHT = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
 
 struct SolidVertex
 {
 	float x, y, z;
+	float nx, ny, nz;
 	float r, g, b, a;
 };
 
-SolidVertex MakeVertex( float x, float y, float z, unsigned rgb, float shade = 1.0f )
+// What solid.vert's uniform buffer holds (std140: each part 16-byte aligned, as these are)
+struct SolidUniforms
 {
-	SolidVertex v = { x, y, z, shade * ((rgb >> 16) & 0xff) / 255.0f, shade * ((rgb >> 8) & 0xff) / 255.0f,
-					  shade * (rgb & 0xff) / 255.0f, 1.0f };
+	glm::mat4 viewProjection;
+	glm::mat4 model;
+	glm::vec4 sun;
+	glm::vec4 light;
+};
+
+SolidVertex MakeVertex( float x, float y, float z, unsigned rgb )
+{
+	SolidVertex v = { x, y, z, 0.0f, 1.0f, 0.0f, ((rgb >> 16) & 0xff) / 255.0f, ((rgb >> 8) & 0xff) / 255.0f,
+					  (rgb & 0xff) / 255.0f, 1.0f };
 	return v;
 }
 
-// Two triangles for the quad a b c d
-void AddQuad( SolidVertex *&out, const SolidVertex &a, const SolidVertex &b, const SolidVertex &c, const SolidVertex &d )
+SolidVertex Recolour( SolidVertex v, unsigned rgb )
 {
+	v.r = ((rgb >> 16) & 0xff) / 255.0f;
+	v.g = ((rgb >> 8) & 0xff) / 255.0f;
+	v.b = (rgb & 0xff) / 255.0f;
+	return v;
+}
+
+// Part way from a to b
+SolidVertex Mix( const SolidVertex &a, const SolidVertex &b, float amount )
+{
+	SolidVertex v = a;
+	v.x += (b.x - a.x) * amount;
+	v.y += (b.y - a.y) * amount;
+	v.z += (b.z - a.z) * amount;
+	return v;
+}
+
+// Two triangles for the quad a b c d, with the quad's normal
+void AddQuad( SolidVertex *&out, SolidVertex a, SolidVertex b, SolidVertex c, SolidVertex d )
+{
+	glm::vec3 diagonal1( c.x - a.x, c.y - a.y, c.z - a.z ), diagonal2( d.x - b.x, d.y - b.y, d.z - b.z );
+	glm::vec3 n = glm::cross( diagonal1, diagonal2 );
+	float length = glm::length( n );
+	n = length > 1e-6f ? n / length : glm::vec3( 0.0f, 1.0f, 0.0f );	// a quad with no area: any normal will do
+	SolidVertex *corners[4] = { &a, &b, &c, &d };
+	for (int k = 0; k < 4; k++)
+	{
+		corners[k]->nx = n.x;
+		corners[k]->ny = n.y;
+		corners[k]->nz = n.z;
+	}
 	*out++ = a; *out++ = b; *out++ = c;
 	*out++ = a; *out++ = c; *out++ = d;
 }
@@ -292,13 +353,16 @@ struct GpuRenderer : public IRenderer
 		SDL_zero( buffer );
 		buffer.pitch = sizeof(SolidVertex);
 		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-		SDL_GPUVertexAttribute attributes[2];
+		SDL_GPUVertexAttribute attributes[3];
 		SDL_zero( attributes );
 		attributes[0].location = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
 		attributes[1].location = 1;
-		attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+		attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
 		attributes[1].offset = 3 * sizeof(float);
+		attributes[2].location = 2;
+		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+		attributes[2].offset = 6 * sizeof(float);
 
 		SDL_GPUColorTargetDescription target;
 		SDL_zero( target );
@@ -311,7 +375,7 @@ struct GpuRenderer : public IRenderer
 		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		info.vertex_input_state.num_vertex_buffers = 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 2;
+		info.vertex_input_state.num_vertex_attributes = 3;
 		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		info.multisample_state.sample_count = sampleCount;
@@ -329,13 +393,16 @@ struct GpuRenderer : public IRenderer
 	{
 		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
 		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
-		if (!vs || !fs)
-			return false;
-		backgroundPipeline = CreateSolidPipeline( vs, fs, false, false );
-		groundPipeline = CreateSolidPipeline( vs, fs, true, false );
-		solidPipeline = CreateSolidPipeline( vs, fs, true, true );
-		SDL_ReleaseGPUShader( device, vs );
-		SDL_ReleaseGPUShader( device, fs );
+		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
+		if (vs && fs && groundFs)
+		{
+			backgroundPipeline = CreateSolidPipeline( vs, fs, false, false );
+			groundPipeline = CreateSolidPipeline( vs, groundFs, true, false );
+			solidPipeline = CreateSolidPipeline( vs, fs, true, true );
+		}
+		if (vs) SDL_ReleaseGPUShader( device, vs );
+		if (fs) SDL_ReleaseGPUShader( device, fs );
+		if (groundFs) SDL_ReleaseGPUShader( device, groundFs );
 		return backgroundPipeline && groundPipeline && solidPipeline;
 	}
 
@@ -383,19 +450,18 @@ struct GpuRenderer : public IRenderer
 		mesh.vertices = 0;
 	}
 
-	// A box the size of a car, its sides shaded so its shape shows (as the stand-in draws it)
+	// A box the size of a car (for now)
 	Mesh BoxMesh( unsigned rgb )
 	{
 		const float w = CAR_WIDTH / 2, h = CAR_HEIGHT / 2, l = CAR_LENGTH / 2;
 		const float v[8][3] = { {-w,-h,-l}, {w,-h,-l}, {w,h,-l}, {-w,h,-l}, {-w,-h,l}, {w,-h,l}, {w,h,l}, {-w,h,l} };
 		const int faces[6][4] = { {0,1,2,3}, {4,5,6,7}, {0,1,5,4}, {3,2,6,7}, {0,3,7,4}, {1,2,6,5} };
-		const float shade[6] = { 0.8f, 1.0f, 0.6f, 0.9f, 0.7f, 0.7f };
 		SolidVertex vertices[36], *out = vertices;
 		for (int f = 0; f < 6; f++)
 		{
 			SolidVertex c[4];
 			for (int k = 0; k < 4; k++)
-				c[k] = MakeVertex( v[faces[f][k]][0], v[faces[f][k]][1], v[faces[f][k]][2], rgb, shade[f] );
+				c[k] = MakeVertex( v[faces[f][k]][0], v[faces[f][k]][1], v[faces[f][k]][2], rgb );
 			AddQuad( out, c[0], c[1], c[2], c[3] );
 		}
 		return UploadMesh( vertices, 36 );
@@ -420,7 +486,7 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// The track, from the game's track pieces: each piece has four corners per cross-section
-	// (0 road left, 1 road right, 2 bottom left, 3 bottom right), as the stand-in draws it
+	// (0 road left, 1 road right, 2 bottom left, 3 bottom right), in the game's colours
 	void UpdateTrack( const GameState &state )
 	{
 		if (state.race.track == trackBuiltFor && state.race.super_league == trackBuiltSuperLeague)
@@ -437,7 +503,7 @@ struct GpuRenderer : public IRenderer
 		for (long p = 0; p < count; p++)
 			if (pieces[p].coords)
 				segments += pieces[p].numSegments;
-		SolidVertex *vertices = new SolidVertex[segments * 18];
+		SolidVertex *vertices = new SolidVertex[segments * 30];
 		SolidVertex *out = vertices;
 		for (long p = 0; p < count; p++)
 		{
@@ -451,17 +517,27 @@ struct GpuRenderer : public IRenderer
 			{
 				const COORD_3D *c = piece.coords + s * 4;
 				bool startLine = (p == state.race.start_piece) && (s == piece.numSegments - 1);
-				unsigned road = startLine ? START_LINE : (((piece.firstSegment + s) & 1) ? ROAD_A : ROAD_B);
-				SolidVertex v[8], side[8];
-				for (int k = 0; k < 8; k++)
-				{
-					// heights are stored four times larger
+				unsigned road = startLine ? 0xffffff : TrackColour( piece.roadColour[s] );
+				unsigned sides = TrackColour( piece.sidesColour );
+				SolidVertex v[8];
+				for (int k = 0; k < 8; k++)		// heights are stored four times larger
 					v[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, road );
-					side[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, TRACK_SIDE );
+
+				// The road, with a line down each edge, except on the start line and on the black
+				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates)
+				if (startLine || piece.roadColour[s] == SCR_BASE)
+					AddQuad( out, v[0], v[4], v[5], v[1] );
+				else
+				{
+					unsigned line = ROAD_LINES[(piece.initialColour + s) & 1];
+					SolidVertex l0 = Mix( v[0], v[1], ROAD_LINE_WIDTH ), l4 = Mix( v[4], v[5], ROAD_LINE_WIDTH );
+					SolidVertex r1 = Mix( v[1], v[0], ROAD_LINE_WIDTH ), r5 = Mix( v[5], v[4], ROAD_LINE_WIDTH );
+					AddQuad( out, Recolour( v[0], line ), Recolour( v[4], line ), Recolour( l4, line ), Recolour( l0, line ) );
+					AddQuad( out, l0, l4, r5, r1 );
+					AddQuad( out, Recolour( r1, line ), Recolour( r5, line ), Recolour( v[5], line ), Recolour( v[1], line ) );
 				}
-				AddQuad( out, v[0], v[4], v[5], v[1] );
-				AddQuad( out, side[0], side[2], side[6], side[4] );
-				AddQuad( out, side[5], side[7], side[3], side[1] );
+				AddQuad( out, Recolour( v[0], sides ), Recolour( v[2], sides ), Recolour( v[6], sides ), Recolour( v[4], sides ) );
+				AddQuad( out, Recolour( v[5], sides ), Recolour( v[7], sides ), Recolour( v[3], sides ), Recolour( v[1], sides ) );
 			}
 		}
 		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
@@ -498,12 +574,13 @@ struct GpuRenderer : public IRenderer
 	}
 
 	void DrawMesh( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline,
-				   const Mesh &mesh, const glm::mat4 &matrix )
+				   const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model, const glm::vec4 &light )
 	{
 		if (!mesh.buffer)
 			return;
+		SolidUniforms u = { viewProjection, model, SUN_DIRECTION, light };
 		SDL_BindGPUGraphicsPipeline( pass, pipeline );
-		SDL_PushGPUVertexUniformData( cmd, 0, glm::value_ptr( matrix ), sizeof(glm::mat4) );
+		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
 		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
@@ -724,14 +801,15 @@ struct GpuRenderer : public IRenderer
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 
-		DrawMesh( cmd, pass, backgroundPipeline, sky, glm::mat4( 1.0f ) );
-		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection );
+		const glm::mat4 identity( 1.0f );
+		DrawMesh( cmd, pass, backgroundPipeline, sky, identity, identity, NO_LIGHT );
+		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, LIGHT );
 		if (state.race.track >= 0)
-			DrawMesh( cmd, pass, solidPipeline, track, viewProjection );
+			DrawMesh( cmd, pass, solidPipeline, track, viewProjection, identity, LIGHT );
 		if (poses.racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
-			DrawMesh( cmd, pass, solidPipeline, opponentCar, projection * CarMatrix( poses.view, poses.opponent, CAR_HEIGHT / 4 ) );
+			DrawMesh( cmd, pass, solidPipeline, opponentCar, viewProjection, CarMatrix( identity, poses.opponent, CAR_HEIGHT / 4 ), LIGHT );
 		if (poses.racing && state.camera.outside)
-			DrawMesh( cmd, pass, solidPipeline, playerCar, projection * CarMatrix( poses.view, poses.player, CAR_HEIGHT / 3 ) );
+			DrawMesh( cmd, pass, solidPipeline, playerCar, viewProjection, CarMatrix( identity, poses.player, CAR_HEIGHT / 3 ), LIGHT );
 
 		const float yellow[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
 		DrawText( cmd, pass, draws, textDraws, yellow );
