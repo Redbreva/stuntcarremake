@@ -183,7 +183,7 @@ void main()
 		}
 		// lit: bright, whiter at the centre; unlit: a dark lens tinted by its colour, catching a little light
 		float centre = clamp(dot(normalize(inNormal), v), 0.0, 1.0);
-		vec3 lens = on ? light * 1.4 + vec3(0.35) * pow(centre, 4.0) : light * 0.07 + vec3(0.03) * centre;
+		vec3 lens = on ? light * 0.6 + vec3(0.1) * pow(centre, 4.0) : light * 0.06 + vec3(0.025) * centre;
 		outColour = vec4(lens, 1.0);
 		return;
 	}
