@@ -7,6 +7,59 @@
 const float CLOUD_HEIGHT = 30000.0;			// above the camera (a track cube is 4096 units across)
 const vec2 WIND = vec2(90.0, 35.0);			// units a second
 
+// The height of a ridge on the horizon at an angle round it: noise round a circle, so it joins up
+float Ridge( float angle, float seed, float frequency )
+{
+	vec3 p = vec3(cos(angle) * frequency, sin(angle) * frequency, seed);
+	return Noise(p) * 0.5 + Noise(p * 2.03 + 11.0) * 0.26 + Noise(p * 4.1 + 23.0) * 0.15 + Noise(p * 8.3 + 37.0) * 0.09;
+}
+
+// Hills and mountains all round, far beyond the track, so far that they never come nearer: a
+// range blue with distance, snow on its highest peaks, and green hills in front of it, both
+// fading into the haze towards their feet. They reach below the horizon, to meet the far ground.
+// blur: as for SkyColour (in reflections)
+vec3 Mountains( vec3 direction, vec3 sky, float blur )
+{
+	float height = dot(direction, up.xyz);
+	if (height > 0.22 || height < -0.12)
+		return sky;
+	vec3 across = direction - up.xyz * height;
+	float angle = atan(across.z, across.x);
+	float edge = max(fwidth(height), 0.0003) + blur * 0.004;
+	vec3 sunAcross = normalize(sun.xyz - up.xyz * dot(sun.xyz, up.xyz));
+	float towardsSun = dot(normalize(across + vec3(1e-6)), sunAcross);	// -1 away from the sun, 1 into it
+	vec3 horizon = HorizonColour(direction);
+	vec3 colour = sky;
+
+	// The far range: rock lit from the side away from the sun, darker against it
+	float r = Ridge(angle, 3.7, 2.4);
+	float top = 0.008 + 0.19 * pow(r, 2.1);
+	float cover = smoothstep(top + edge, top - edge, height);
+	if (cover > 0.0)
+	{
+		float rock = Noise(vec3(angle * 90.0, height * 700.0, 5.0)) * 0.6 + Noise(vec3(angle * 260.0, height * 2000.0, 9.0)) * 0.4;
+		vec3 c = vec3(0.40, 0.45, 0.55) * mix(1.15, 0.8, towardsSun * 0.5 + 0.5) * (0.85 + 0.3 * rock);
+		float snowLine = 0.075 + 0.02 * (rock - 0.5);
+		c = mix(c, vec3(0.93, 0.95, 0.98) * mix(1.05, 0.82, towardsSun * 0.5 + 0.5), smoothstep(snowLine - 0.004, snowLine + 0.004, height) * smoothstep(0.05, 0.09, top));
+		c = mix(c, horizon, mix(0.72, 0.36, smoothstep(-0.01, 0.09, height)));
+		colour = mix(colour, c, cover);
+	}
+
+	// Nearer hills: green, with darker woods and paler fields
+	float h = Ridge(angle, 8.1, 5.0);
+	float hillTop = -0.002 + 0.05 * pow(h, 1.5);
+	float hills = smoothstep(hillTop + edge, hillTop - edge, height);
+	if (hills > 0.0)
+	{
+		float fields = Noise(vec3(angle * 140.0, height * 900.0, 2.0)) * 0.7 + Noise(vec3(angle * 420.0, height * 2600.0, 3.0)) * 0.3;
+		vec3 c = mix(vec3(0.22, 0.33, 0.17), vec3(0.47, 0.52, 0.30), smoothstep(0.35, 0.65, fields));
+		c *= mix(1.1, 0.85, towardsSun * 0.5 + 0.5);
+		c = mix(c, horizon, mix(0.66, 0.3, smoothstep(-0.01, 0.04, height)));
+		colour = mix(colour, c, hills);
+	}
+	return colour;
+}
+
 // blur: at least this much of the cloud layer (units) is averaged into each point, for blurry
 // reflections; 0 for the sky as it is
 vec3 SkyColour( vec3 direction, float blur )
@@ -32,7 +85,7 @@ vec3 SkyColour( vec3 direction, float blur )
 		cloud = mix(cloud, HorizonColour(direction), far);
 		colour = mix(colour, cloud, cover * 0.92 * smoothstep(0.0, 0.08, height));
 	}
-	return colour;
+	return Mountains(direction, colour, blur);
 }
 
 // The sun and its glow, added to the sky
