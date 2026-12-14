@@ -2613,7 +2613,11 @@ int main(int argc, const char** argv)
 	float customScale = 0.0f;
 	bool headless = false;
 	int display = 0;
+#ifdef STUNT_DEFAULT_RENDERER
+	const char *rendererName = STUNT_DEFAULT_RENDERER;	// set by CMake (the Mac app: hires)
+#else
 	const char *rendererName = "classic";
+#endif
 	const char *audioName = NULL;
 
 	for (int i=1; i<argc; i++) {
