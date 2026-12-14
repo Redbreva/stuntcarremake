@@ -24,7 +24,7 @@ const float CLUNK_AGAIN = 0.075f;
 const float LANDING_REPEAT = 0.25f, LANDING_REPEAT_STRENGTH = 0.3f;
 
 // How loud each knock is, against the engine
-const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 1.6f, 2.0f, 0.9f };
+const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 2.3f, 2.0f, 1.25f };
 
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
