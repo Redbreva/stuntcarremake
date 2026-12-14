@@ -1,0 +1,38 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Redbreva
+ *
+ * Part of Stunt Car Racer Remake, licensed under the GNU Lesser General
+ * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
+ */
+
+// The cockpit for the hi-res renderer, in 3D, built in code (render/gpu/model_builder.h). It is
+// seen from the driver's eye, at the origin, looking along +z with +y up and +x to the right,
+// and laid out like the classic cockpit picture (Car.cpp, DrawCockpit): the frame round the
+// view, the engine and its exhausts ahead, the front wheels at the lower corners, the dashboard.
+
+#ifndef _RENDER_COCKPIT_MODEL_H_
+#define _RENDER_COCKPIT_MODEL_H_
+
+#include <vector>
+#include "render/gpu/model_builder.h"
+
+struct CockpitModel
+{
+	std::vector<ModelVertex> body;			// everything that doesn't move
+	std::vector<ModelVertex> wheel;			// a front wheel: centred, the axle along x, the outside at +x
+	std::vector<ModelVertex> arms;			// the right-hand suspension arms, from their pivots at the origin
+	glm::vec3 wheelCentre[2];				// left, right
+	float wheelRadius;
+	glm::vec3 armPivot[2];					// where the arms meet the chassis
+	float hubInset;							// from the wheel's centre in to the arms' outer ends
+	std::vector<ModelVertex> flame;			// the boost's flames from the exhausts (shaders/flame.frag)
+	glm::vec2 display[2];					// the dashboard display's corners: the instruments texture's 0,0 and 1,1
+};
+
+void BuildCockpitModel( CockpitModel &cockpit, bool superLeague );
+
+// The display's texture, in pixels, and where the instruments go on it
+const int INSTRUMENTS_WIDTH = 1024, INSTRUMENTS_HEIGHT = 256;
+
+#endif

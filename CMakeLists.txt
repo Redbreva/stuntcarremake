@@ -276,6 +276,9 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
             list(APPEND STUNT_PLATFORM_DEFINITIONS USE_GPU)
             target_sources(stuntcarracer PRIVATE
                 render/gpu/gpu_renderer.cpp
+                render/gpu/model_builder.cpp
+                render/gpu/car_model.cpp
+                render/gpu/cockpit_model.cpp
                 render/gpu/gpu_shaders.cpp
                 render/gpu/gpu_shaders.h
                 render/gpu/shaders_generated.h)
