@@ -7,10 +7,12 @@
 
 layout(location = 0) in vec4 inColour;
 layout(location = 1) in vec3 inWorld;
+layout(location = 2) in vec3 inNormal;
 layout(location = 0) out vec4 outColour;
 
 #include "include/noise.glsl"
 #include "include/atmosphere.glsl"
+#include "include/lighting.glsl"
 
 const vec3 DRY = vec3(0.74, 0.66, 0.38);	// straw
 const vec3 LUSH = vec3(0.30, 0.50, 0.20);
@@ -31,5 +33,5 @@ void main()
 	float blades = Detail(p, 1.0 / 9.0, footprint) * 0.6 + Detail(p, 1.0 / 3.5, footprint) * 0.4;
 	colour *= 0.86 + 0.18 * clumps + 0.24 * (blades - 0.5);
 
-	outColour = vec4(Hazed(colour, inWorld), 1.0);
+	outColour = vec4(Hazed(Lit(colour, inWorld, inNormal), inWorld), 1.0);
 }

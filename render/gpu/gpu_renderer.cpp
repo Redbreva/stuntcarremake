@@ -31,6 +31,14 @@
 
 namespace {
 
+// How far above their game positions the cars are drawn, so that their wheels touch the road (the
+// shadows show any gap). The classic draws them higher: the opponent at VCAR_HEIGHT/4, though the
+// game already lifts it 10 units clear of the road (Opponent_Behaviour.cpp, "Raise the opponent
+// slightly"), and the player at VCAR_HEIGHT/3, "so wheels are fully visible". The player's
+// height was found by eye, side on, on a flat straight.
+const float OPPONENT_LIFT = CAR_HEIGHT / 4 - 10.0f;
+const float PLAYER_LIFT = 50.0f;
+
 // Colours, as 0xRRGGBB
 // The ground: the classic ground colour (SCR_BASE_COLOUR + 13, 0x777755), made greener: grass in a heatwave
 const unsigned GROUND = 0x7a8f4c;
@@ -82,8 +90,27 @@ const glm::vec4 LIGHT = glm::vec4( 0.62f, 0.6f, 0.0f, 0.0f );
 // far away things are before the haze takes them (about two thirds gone at that distance)
 const glm::vec3 HAZE = glm::vec3( 0.76f, 0.84f, 0.92f );
 const glm::vec3 ZENITH = glm::vec3( 0.19f, 0.40f, 0.76f );
-const float HAZE_DISTANCE = 90000.0f;
-const glm::vec4 NO_LIGHT = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
+const float HAZE_DISTANCE = 140000.0f;
+
+// The shadow maps (shaders/include/lighting.glsl): the near one is a square this far across each
+// way from its centre, round the camera; the far one covers the whole track (16 cubes of 4096,
+// from 0). Depth: how far either way along the sun's direction they reach.
+const Uint32 SHADOW_NEAR_SIZE = 4096, SHADOW_FAR_SIZE = 2048;
+const float SHADOW_NEAR_HALF = 12000.0f, SHADOW_NEAR_DEPTH = 60000.0f;
+const float SHADOW_FAR_HALF = 52000.0f, SHADOW_FAR_DEPTH = 90000.0f;
+const glm::vec3 TRACK_CENTRE = glm::vec3( 32768.0f, 0.0f, 32768.0f );
+
+// The sun's view of a square of the world centred on centre: half across each way. Its centre
+// is moved to a whole texel, so the shadows' edges don't crawl as the camera moves.
+glm::mat4 SunMatrix( const glm::vec3 &centre, float half, float depth, Uint32 size )
+{
+	glm::mat4 sunView = glm::lookAt( glm::vec3( SUN_DIRECTION ), glm::vec3( 0.0f ), glm::vec3( UP ) );
+	glm::vec4 c = sunView * glm::vec4( centre, 1.0f );
+	float texel = 2.0f * half / size;
+	c.x = floorf( c.x / texel ) * texel;
+	c.y = floorf( c.y / texel ) * texel;
+	return glm::orthoRH_ZO( c.x - half, c.x + half, c.y - half, c.y + half, -c.z - depth, -c.z + depth ) * sunView;
+}
 
 struct SolidVertex
 {
@@ -102,14 +129,16 @@ struct AtmosphereUniforms
 	glm::vec4 sun;
 	glm::vec4 haze;
 	glm::vec4 zenith;
+	glm::mat4 shadowNear;
+	glm::mat4 shadowFar;
+	glm::vec4 light;
 };
 
+// What solid.vert's and shadow.vert's uniform buffer holds
 struct SolidUniforms
 {
 	glm::mat4 viewProjection;
 	glm::mat4 model;
-	glm::vec4 sun;
-	glm::vec4 light;
 };
 
 SolidVertex MakeVertex( float x, float y, float z, unsigned rgb )
@@ -228,6 +257,10 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *groundPipeline;		// depth test, no depth written: nothing is below the ground
 	SDL_GPUGraphicsPipeline *solidPipeline;			// depth test and depth written
 	SDL_GPUGraphicsPipeline *trackPipeline;			// the same, with asphalt and paint (track.frag)
+	SDL_GPUGraphicsPipeline *shadowPipeline;		// depth only, from the sun
+	SDL_GPUTextureFormat shadowFormat;
+	SDL_GPUTexture *shadowNearMap, *shadowFarMap;
+	SDL_GPUSampler *shadowSampler;
 	SDL_GPUTextureFormat depthFormat;
 	SDL_GPUSampleCount sampleCount;
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
@@ -248,7 +281,8 @@ struct GpuRenderer : public IRenderer
 	int swapInterval;						// the one the swapchain has
 
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
-		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), shadowPipeline( NULL ), shadowFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
@@ -274,7 +308,7 @@ struct GpuRenderer : public IRenderer
 		printf( "Hi-res renderer: %s\n", SDL_GetGPUDeviceDriver( device ) );
 
 		ChooseFormats();
-		if (!CreateTextPipeline() || !CreateSolidPipelines())
+		if (!CreateTextPipeline() || !CreateSolidPipelines() || !CreateShadows())
 		{
 			printf( "The hi-res renderer can't make its pipelines: %s\n", SDL_GetError() );
 			exit( 1 );
@@ -308,6 +342,10 @@ struct GpuRenderer : public IRenderer
 		if (groundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, groundPipeline );
 		if (solidPipeline) SDL_ReleaseGPUGraphicsPipeline( device, solidPipeline );
 		if (trackPipeline) SDL_ReleaseGPUGraphicsPipeline( device, trackPipeline );
+		if (shadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, shadowPipeline );
+		if (shadowNearMap) SDL_ReleaseGPUTexture( device, shadowNearMap );
+		if (shadowFarMap) SDL_ReleaseGPUTexture( device, shadowFarMap );
+		if (shadowSampler) SDL_ReleaseGPUSampler( device, shadowSampler );
 		Mesh *meshes[] = { &sky, &ground, &track, &car };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
@@ -398,6 +436,15 @@ struct GpuRenderer : public IRenderer
 				depthFormat = depths[i];
 				break;
 			}
+		// The shadow maps are drawn to and then sampled
+		const SDL_GPUTextureFormat shadowDepths[] = { SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D16_UNORM };
+		for (size_t i = 0; i < sizeof(shadowDepths) / sizeof(shadowDepths[0]); i++)
+			if (SDL_GPUTextureSupportsFormat( device, shadowDepths[i], SDL_GPU_TEXTURETYPE_2D,
+											  SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER ))
+			{
+				shadowFormat = shadowDepths[i];
+				break;
+			}
 		SDL_GPUTextureFormat colourFormat = SDL_GetGPUSwapchainTextureFormat( device, window );
 		if (SDL_GPUTextureSupportsSampleCount( device, colourFormat, SDL_GPU_SAMPLECOUNT_4 ) &&
 			SDL_GPUTextureSupportsSampleCount( device, depthFormat, SDL_GPU_SAMPLECOUNT_4 ))
@@ -449,9 +496,10 @@ struct GpuRenderer : public IRenderer
 	bool CreateSolidPipelines( void )
 	{
 		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
-		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
-		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
-		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		// the fragment shaders sample the two shadow maps
+		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
+		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
+		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
 		SDL_GPUShader *skyVs = CreateGpuShader( device, "sky_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0 );
 		SDL_GPUShader *skyFs = CreateGpuShader( device, "sky_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
 		if (vs && fs && groundFs && trackFs && skyVs && skyFs)
@@ -468,6 +516,74 @@ struct GpuRenderer : public IRenderer
 		if (skyVs) SDL_ReleaseGPUShader( device, skyVs );
 		if (skyFs) SDL_ReleaseGPUShader( device, skyFs );
 		return skyPipeline && groundPipeline && solidPipeline && trackPipeline;
+	}
+
+	SDL_GPUTexture *CreateShadowMap( Uint32 size )
+	{
+		SDL_GPUTextureCreateInfo info;
+		SDL_zero( info );
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = shadowFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = info.height = size;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		return SDL_CreateGPUTexture( device, &info );
+	}
+
+	// The shadow maps, a sampler that compares with them, and the pipeline that draws them
+	bool CreateShadows( void )
+	{
+		shadowNearMap = CreateShadowMap( SHADOW_NEAR_SIZE );
+		shadowFarMap = CreateShadowMap( SHADOW_FAR_SIZE );
+
+		SDL_GPUSamplerCreateInfo samplerInfo;
+		SDL_zero( samplerInfo );
+		samplerInfo.min_filter = samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;	// blends four comparisons: softer edges
+		samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+		samplerInfo.address_mode_u = samplerInfo.address_mode_v = samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		samplerInfo.enable_compare = true;
+		samplerInfo.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;		// 1 (sunlit) where the point is no further from the sun than the map
+		shadowSampler = SDL_CreateGPUSampler( device, &samplerInfo );
+
+		SDL_GPUShader *vs = CreateGpuShader( device, "shadow_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		SDL_GPUShader *fs = CreateGpuShader( device, "shadow_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
+		if (vs && fs)
+		{
+			SDL_GPUVertexBufferDescription buffer;
+			SDL_zero( buffer );
+			buffer.pitch = sizeof(SolidVertex);
+			buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+			SDL_GPUVertexAttribute position;
+			SDL_zero( position );
+			position.format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+
+			SDL_GPUGraphicsPipelineCreateInfo info;
+			SDL_zero( info );
+			info.vertex_shader = vs;
+			info.fragment_shader = fs;
+			info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+			info.vertex_input_state.num_vertex_buffers = 1;
+			info.vertex_input_state.vertex_attributes = &position;
+			info.vertex_input_state.num_vertex_attributes = 1;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			// pushed a little away from the sun, so surfaces don't shadow themselves
+			info.rasterizer_state.enable_depth_bias = true;
+			info.rasterizer_state.depth_bias_constant_factor = 2.0f;
+			info.rasterizer_state.depth_bias_slope_factor = 2.0f;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = true;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.target_info.num_color_targets = 0;
+			info.target_info.has_depth_stencil_target = true;
+			info.target_info.depth_stencil_format = shadowFormat;
+			shadowPipeline = SDL_CreateGPUGraphicsPipeline( device, &info );
+		}
+		if (vs) SDL_ReleaseGPUShader( device, vs );
+		if (fs) SDL_ReleaseGPUShader( device, fs );
+		return shadowNearMap && shadowFarMap && shadowSampler && shadowPipeline;
 	}
 
 	// A mesh in a GPU buffer of its own, copied there now
@@ -683,17 +799,48 @@ struct GpuRenderer : public IRenderer
 		targetHeight = h;
 	}
 
+	// shadowed: the pipeline's fragment shader samples the shadow maps
 	void DrawMesh( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline,
-				   const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model, const glm::vec4 &light )
+				   const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model, bool shadowed )
 	{
 		if (!mesh.buffer)
 			return;
-		SolidUniforms u = { viewProjection, model, SUN_DIRECTION, light };
+		SolidUniforms u = { viewProjection, model };
 		SDL_BindGPUGraphicsPipeline( pass, pipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+		if (shadowed)
+		{
+			SDL_GPUTextureSamplerBinding maps[2] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler } };
+			SDL_BindGPUFragmentSamplers( pass, 0, maps, 2 );
+		}
 		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
+	}
+
+	// What casts shadows: the track and the cars (the player's too when the camera is inside it)
+	struct Caster
+	{
+		const Mesh *mesh;
+		glm::mat4 model;
+	};
+
+	// One shadow map: the casters' distance from the sun
+	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count )
+	{
+		SDL_GPUDepthStencilTargetInfo depth;
+		SDL_zero( depth );
+		depth.texture = map;
+		depth.clear_depth = 1.0f;
+		depth.load_op = SDL_GPU_LOADOP_CLEAR;
+		depth.store_op = SDL_GPU_STOREOP_STORE;
+		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, NULL, 0, &depth );
+		for (int i = 0; i < count; i++)
+			DrawMesh( cmd, pass, shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
+		SDL_EndGPURenderPass( pass );
 	}
 
 	// Vsync as the game asks for it (SmoothPass turns it on during a race)
@@ -881,6 +1028,46 @@ struct GpuRenderer : public IRenderer
 			textDraws = UploadText( cmd, statsLines, origins, 2, draws, 16 );
 		}
 
+		ScenePoses poses = PosesFor( state, fraction );
+		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
+		glm::mat4 viewProjection = projection * poses.view;
+		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
+		glm::mat4 clipToDirection = glm::inverse( turnOnly );
+		glm::vec3 camera = glm::vec3( glm::inverse( poses.view )[3] );
+
+		const glm::mat4 identity( 1.0f );
+		Caster casters[3];
+		int casterCount = 0;
+		if (state.race.track >= 0 && track.buffer)
+		{
+			casters[casterCount].mesh = &track;
+			casters[casterCount++].model = identity;
+		}
+		bool showOpponent = poses.racing || state.race.mode == 1;		// TRACK_PREVIEW shows the opponent
+		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
+		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
+		if (showOpponent)
+		{
+			casters[casterCount].mesh = &car;
+			casters[casterCount++].model = opponentModel;
+		}
+		if (poses.racing)
+		{
+			casters[casterCount].mesh = &car;
+			casters[casterCount++].model = playerModel;
+		}
+
+		// The shadow maps: the near one centred a little ahead of the camera, along the ground
+		glm::vec4 ahead = clipToDirection * glm::vec4( 0.0f, 0.0f, 0.5f, 1.0f );
+		glm::vec3 forward = glm::vec3( ahead ) / ahead.w;
+		forward -= glm::vec3( UP ) * glm::dot( forward, glm::vec3( UP ) );
+		float forwardLength = glm::length( forward );
+		forward = forwardLength > 1e-4f ? forward / forwardLength : glm::vec3( 0.0f );
+		glm::mat4 sunNear = SunMatrix( camera + forward * (SHADOW_NEAR_HALF * 0.6f), SHADOW_NEAR_HALF, SHADOW_NEAR_DEPTH, SHADOW_NEAR_SIZE );
+		glm::mat4 sunFar = SunMatrix( TRACK_CENTRE, SHADOW_FAR_HALF, SHADOW_FAR_DEPTH, SHADOW_FAR_SIZE );
+		DrawShadowMap( cmd, shadowNearMap, sunNear, casters, casterCount );
+		DrawShadowMap( cmd, shadowFarMap, sunFar, casters, casterCount );
+
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -908,31 +1095,28 @@ struct GpuRenderer : public IRenderer
 		depth.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &colour, 1, &depth );
 
-		ScenePoses poses = PosesFor( state, fraction );
-		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
-		glm::mat4 viewProjection = projection * poses.view;
-
 		// The sky and the haze, for all the fragment shaders: pushed once, used by every draw after
 		AtmosphereUniforms atmosphere;
-		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
-		atmosphere.clipToDirection = glm::inverse( turnOnly );
-		atmosphere.camera = glm::inverse( poses.view )[3];
+		atmosphere.clipToDirection = clipToDirection;
+		atmosphere.camera = glm::vec4( camera, 1.0f );
 		atmosphere.up = UP;
 		atmosphere.sun = SUN_DIRECTION;
 		atmosphere.haze = glm::vec4( HAZE, HAZE_DISTANCE );
 		// seconds, for the clouds' drift; wrapped (at a point where they're out of sight) to keep the float precise
 		atmosphere.zenith = glm::vec4( ZENITH, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		atmosphere.shadowNear = sunNear;
+		atmosphere.shadowFar = sunFar;
+		atmosphere.light = LIGHT;
 		SDL_PushGPUFragmentUniformData( cmd, 0, &atmosphere, sizeof(atmosphere) );
 
-		const glm::mat4 identity( 1.0f );
-		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, NO_LIGHT );
-		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, LIGHT );
+		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, false );
+		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, true );
 		if (state.race.track >= 0)
-			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, LIGHT );
-		if (poses.racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
-			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, CarMatrix( identity, poses.opponent, CAR_HEIGHT / 4 ), LIGHT );
+			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true );
+		if (showOpponent)
+			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, opponentModel, true );
 		if (poses.racing && state.camera.outside)
-			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, CarMatrix( identity, poses.player, CAR_HEIGHT / 3 ), LIGHT );
+			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, playerModel, true );
 
 		const float yellow[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
 		DrawText( cmd, pass, draws, textDraws, yellow );

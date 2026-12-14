@@ -12,6 +12,9 @@ layout(set = 3, binding = 0) uniform Atmosphere
 	vec4 sun;					// towards the sun
 	vec4 haze;					// rgb: the haze at the horizon; a: how far until things fade
 	vec4 zenith;				// rgb: the sky straight up; a: time in seconds, for the clouds
+	mat4 shadowNear;			// the world to the near shadow map (include/lighting.glsl)
+	mat4 shadowFar;				// and to the far one
+	vec4 light;					// x: light from all round; y: sunlight
 };
 
 const vec3 SUN_COLOUR = vec3(1.0, 0.9, 0.72);
