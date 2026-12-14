@@ -1,0 +1,6 @@
+# Blender's backup saves and Python's cache
+*.blend1
+__pycache__/
+# screenshots dropped here while reviewing
+Screenshot*.png
+.DS_Store

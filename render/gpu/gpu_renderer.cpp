@@ -26,10 +26,11 @@
 #include <glm/gtc/type_ptr.hpp>
 #include "render/IRenderer.h"
 #include "render/camera.h"
+#include "render/gpu/car_model.h"
+#include "render/gpu/cockpit_model.h"
+#include "render/gpu/model_loader.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
-#include "Atlas.h"
-#include "Car.h"				// the cockpit's layout (COCKPIT_*)
 #include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
 
 extern WCHAR *opponentNames[];	// Opponent_Behaviour.cpp
@@ -146,6 +147,21 @@ struct SolidUniforms
 	glm::mat4 model;
 };
 
+// What model.frag's second uniform buffer holds: what changes from model to model
+struct ModelParams
+{
+	glm::vec4 state;		// x: damage (0 to 1), y: holes, z: boost, w: seconds
+	glm::vec4 options;		// x: 1 for the cockpit
+};
+
+// How far a car's wheels have turned: worked out from how far it moves, picture by picture
+struct WheelSpin
+{
+	bool known;
+	glm::vec3 last;			// where the car was
+	float distance;			// rolled forwards, in units (kept small: wrapped round)
+};
+
 SolidVertex MakeVertex( float x, float y, float z, unsigned rgb )
 {
 	SolidVertex v = { x, y, z, 0.0f, 1.0f, 0.0f, ((rgb >> 16) & 0xff) / 255.0f, ((rgb >> 8) & 0xff) / 255.0f,
@@ -244,17 +260,21 @@ void PixelsToClip( float m[16], int width, int height )
 	m[15] = 1.0f;
 }
 
-// The cockpit and dashboard's vertices: pixels, atlas position (u below 0: a plain colour), colour
+// The display's rectangles: pixels, texture position (u below 0: a plain colour), colour
 struct SpriteVertex
 {
 	float x, y, u, v;
 	float r, g, b, a;
 };
-const Uint32 MAX_SPRITE_VERTICES = 600;
+const Uint32 MAX_SPRITE_VERTICES = 1200;
 
 // Text colours
-enum { YELLOW, BLACK, WHITE, NUM_TEXT_COLOURS };
-const float TEXT_COLOURS[NUM_TEXT_COLOURS][4] = { { 1, 1, 0, 1 }, { 0, 0, 0, 1 }, { 1, 1, 1, 1 } };
+enum { YELLOW, BLACK, WHITE, AMBER, PALE, DIM, NUM_TEXT_COLOURS };
+const float TEXT_COLOURS[NUM_TEXT_COLOURS][4] = { { 1, 1, 0, 1 }, { 0, 0, 0, 1 }, { 1, 1, 1, 1 },
+	{ 1.0f, 0.62f, 0.12f, 1 }, { 0.62f, 0.9f, 1.0f, 1 }, { 0.16f, 0.22f, 0.24f, 1 } };
+
+// Where text and sprites go: the window, or the cockpit's display (a texture)
+enum { ON_SCREEN, ON_DISPLAY };
 
 // One font, and the text lines drawn in it this picture
 const int MAX_FONT_LINES = 16;
@@ -272,9 +292,16 @@ struct TextItem
 	TTF_Text *text;
 	float x, y;
 	int colour;
+	int layer;			// ON_SCREEN or ON_DISPLAY
 };
 const int MAX_TEXT_ITEMS = 40;
 const long NO_OPPONENT_ID = -1;		// NO_OPPONENT (Opponent_Behaviour.h)
+const long COCKPIT_SPEED_MAX = 240;		// COCKPIT_SPEEDBAR_MAX (Car.h): the speed bar's scale; faster shows orange
+const float COCKPIT_DEPTHS = 0.96f;		// the world's depths go up to this, the cockpit's above it
+const float COCKPIT_DAMAGE_FULL = 238.0f;
+const float COCKPIT_FULL_LOCK = 15.0f;			// left_right_value at full lock
+const float COCKPIT_STEERING_TURN = kPi / 6;	// how far the steering wheel turns then (a twelfth of a turn)
+const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)	// COCKPIT_TOP_WIDTH (Car.h): the damage that cracks the frame all the way
 
 // A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
@@ -302,7 +329,25 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUSampleCount sampleCount;
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
 	Uint32 targetWidth, targetHeight;
-	Mesh sky, ground, track, car;
+	Mesh sky, ground, track;
+	SDL_GPUGraphicsPipeline *modelPipeline;			// the detailed models (model.vert, model.frag)
+	SDL_GPUGraphicsPipeline *modelShadowPipeline;	// and their shadows
+	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
+	Mesh carFlame, cockpitFlame;
+	Mesh cockpitSteering;
+	float steeringTurn;						// the steering wheel's angle (radians), easing towards the steering
+	Uint64 steeringTime;					// when it was last moved (SDL_GetTicksNS)
+	SDL_GPUTexture *blankTexture;					// for the models' instruments sampler when there are none
+	SDL_GPUTexture *instruments, *instrumentsMsaa, *instrumentsDepth;	// the cockpit's display, drawn each picture
+	Mesh cockpitBody, cockpitWheel, cockpitArms;
+	CockpitModel cockpitModel;
+	bool cockpitBuiltSuperLeague;
+	FontLines dialFont, dialMidFont, dialSmallFont;	// the display's
+	int textLayer;									// where AddText's text goes
+	Uint32 screenSprites;							// sprites before this are on the screen, after it on the display
+	Mesh carBody, frontWheel, rearWheel;
+	CarModel carModel;
+	WheelSpin playerSpin, opponentSpin;
 	bool carBuiltSuperLeague;
 	long trackBuiltFor;							// race.track the track mesh is for, -2 if none
 	bool trackBuiltSuperLeague;
@@ -315,7 +360,6 @@ struct GpuRenderer : public IRenderer
 	TextItem textItems[MAX_TEXT_ITEMS];
 	int textItemCount;
 	SDL_GPUGraphicsPipeline *spritePipeline;
-	SDL_GPUTexture *atlasTexture;			// Bitmap/atlas.png: the cockpit
 	SDL_GPUBuffer *spriteBuffer;
 	SDL_GPUTransferBuffer *spriteTransfer;
 	SpriteVertex sprites[MAX_SPRITE_VERTICES];
@@ -329,14 +373,27 @@ struct GpuRenderer : public IRenderer
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
-		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), atlasTexture( NULL ), spriteBuffer( NULL ),
+		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
 		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
 	{
 		FontLines noFont;
 		SDL_zero( noFont );
 		statsFont = smallFont = largeFont = noFont;
 		Mesh none = { NULL, 0 };
-		sky = ground = track = car = none;
+		sky = ground = track = carBody = frontWheel = rearWheel = none;
+		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
+		carFlame = cockpitFlame = none;
+		cockpitSteering = none;
+		steeringTurn = 0.0f;
+		steeringTime = 0;
+		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
+		cockpitBody = cockpitWheel = cockpitArms = none;
+		cockpitBuiltSuperLeague = false;
+		dialFont = dialMidFont = dialSmallFont = noFont;
+		textLayer = ON_SCREEN;
+		screenSprites = 0;
+		SDL_zero( playerSpin );
+		SDL_zero( opponentSpin );
 	}
 
 	bool UsesOpenGL( void ) { return false; }
@@ -359,7 +416,7 @@ struct GpuRenderer : public IRenderer
 		SDL_SetGPUAllowedFramesInFlight( device, 1 );
 
 		ChooseFormats();
-		if (!CreateTextPipeline() || !CreateSolidPipelines() || !CreateShadows())
+		if (!CreateTextPipeline() || !CreateSolidPipelines() || !CreateShadows() || !CreateModelPipelines())
 		{
 			printf( "The hi-res renderer can't make its pipelines: %s\n", SDL_GetError() );
 			exit( 1 );
@@ -371,9 +428,9 @@ struct GpuRenderer : public IRenderer
 		}
 		textEngine = TTF_CreateGPUTextEngine( device );
 		CreateStaticMeshes();
-		if (!CreateCockpit())
+		if (!CreateSprites())
 		{
-			printf( "The hi-res renderer can't make the cockpit: %s\n", SDL_GetError() );
+			printf( "The hi-res renderer can't make the cockpit's display: %s\n", SDL_GetError() );
 			exit( 1 );
 		}
 		SDL_GetWindowSizeInPixels( window, &width, &height );
@@ -389,7 +446,6 @@ struct GpuRenderer : public IRenderer
 		CloseFont( smallFont );
 		CloseFont( largeFont );
 		if (spritePipeline) SDL_ReleaseGPUGraphicsPipeline( device, spritePipeline );
-		if (atlasTexture) SDL_ReleaseGPUTexture( device, atlasTexture );
 		if (spriteBuffer) SDL_ReleaseGPUBuffer( device, spriteBuffer );
 		if (spriteTransfer) SDL_ReleaseGPUTransferBuffer( device, spriteTransfer );
 		if (textEngine) TTF_DestroyGPUTextEngine( textEngine );
@@ -406,7 +462,17 @@ struct GpuRenderer : public IRenderer
 		if (shadowNearMap) SDL_ReleaseGPUTexture( device, shadowNearMap );
 		if (shadowFarMap) SDL_ReleaseGPUTexture( device, shadowFarMap );
 		if (shadowSampler) SDL_ReleaseGPUSampler( device, shadowSampler );
-		Mesh *meshes[] = { &sky, &ground, &track, &car };
+		if (modelPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelPipeline );
+		if (modelShadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelShadowPipeline );
+		if (flamePipeline) SDL_ReleaseGPUGraphicsPipeline( device, flamePipeline );
+		if (blankTexture) SDL_ReleaseGPUTexture( device, blankTexture );
+		if (instruments) SDL_ReleaseGPUTexture( device, instruments );
+		if (instrumentsMsaa) SDL_ReleaseGPUTexture( device, instrumentsMsaa );
+		if (instrumentsDepth) SDL_ReleaseGPUTexture( device, instrumentsDepth );
+		CloseFont( dialFont );
+		CloseFont( dialSmallFont );
+		CloseFont( dialMidFont );
+		Mesh *meshes[] = { &sky, &ground, &track, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &carFlame, &cockpitFlame, &cockpitSteering };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -646,13 +712,158 @@ struct GpuRenderer : public IRenderer
 		return shadowNearMap && shadowFarMap && shadowSampler && shadowPipeline;
 	}
 
+	// The detailed models' pipelines: drawn with their materials, and into the shadow maps
+	bool CreateModelPipelines( void )
+	{
+		SDL_GPUShader *vs = CreateGpuShader( device, "model_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		// the two shadow maps and the instruments; the atmosphere and the model's own values
+		SDL_GPUShader *fs = CreateGpuShader( device, "model_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2 );
+		SDL_GPUShader *shadowVs = CreateGpuShader( device, "shadow_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		SDL_GPUShader *shadowFs = CreateGpuShader( device, "shadow_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
+		SDL_GPUShader *flameFs = CreateGpuShader( device, "flame_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 2 );
+		if (vs && fs && shadowVs && shadowFs && flameFs)
+		{
+			SDL_GPUVertexBufferDescription buffer;
+			SDL_zero( buffer );
+			buffer.pitch = sizeof(ModelVertex);
+			buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+			SDL_GPUVertexAttribute attributes[5];
+			SDL_zero( attributes );
+			const SDL_GPUVertexElementFormat formats[5] = { SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+				SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4 };
+			for (Uint32 i = 0; i < 5; i++)
+			{
+				attributes[i].location = i;
+				attributes[i].format = formats[i];
+				attributes[i].offset = i * 3 * sizeof(float);
+			}
+			SDL_GPUColorTargetDescription target;
+			SDL_zero( target );
+			target.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+
+			SDL_GPUGraphicsPipelineCreateInfo info;
+			SDL_zero( info );
+			info.vertex_shader = vs;
+			info.fragment_shader = fs;
+			info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+			info.vertex_input_state.num_vertex_buffers = 1;
+			info.vertex_input_state.vertex_attributes = attributes;
+			info.vertex_input_state.num_vertex_attributes = 5;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.multisample_state.sample_count = sampleCount;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = true;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+			info.target_info.color_target_descriptions = &target;
+			info.target_info.num_color_targets = 1;
+			info.target_info.has_depth_stencil_target = true;
+			info.target_info.depth_stencil_format = depthFormat;
+			modelPipeline = SDL_CreateGPUGraphicsPipeline( device, &info );
+
+			// The flames: added on, seen through each other (no depth written)
+			SDL_GPUColorTargetDescription glow = target;
+			glow.blend_state.enable_blend = true;
+			glow.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			glow.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			glow.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+			glow.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			glow.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			glow.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+			SDL_GPUGraphicsPipelineCreateInfo flame = info;
+			flame.fragment_shader = flameFs;
+			flame.depth_stencil_state.enable_depth_write = false;
+			flame.target_info.color_target_descriptions = &glow;
+			flamePipeline = SDL_CreateGPUGraphicsPipeline( device, &flame );
+
+			// The shadows: positions only
+			SDL_GPUGraphicsPipelineCreateInfo shadow;
+			SDL_zero( shadow );
+			shadow.vertex_shader = shadowVs;
+			shadow.fragment_shader = shadowFs;
+			shadow.vertex_input_state.vertex_buffer_descriptions = &buffer;
+			shadow.vertex_input_state.num_vertex_buffers = 1;
+			shadow.vertex_input_state.vertex_attributes = attributes;
+			shadow.vertex_input_state.num_vertex_attributes = 1;
+			shadow.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			shadow.rasterizer_state.enable_depth_bias = true;
+			shadow.rasterizer_state.depth_bias_constant_factor = 2.0f;
+			shadow.rasterizer_state.depth_bias_slope_factor = 2.0f;
+			shadow.depth_stencil_state.enable_depth_test = true;
+			shadow.depth_stencil_state.enable_depth_write = true;
+			shadow.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			shadow.target_info.has_depth_stencil_target = true;
+			shadow.target_info.depth_stencil_format = shadowFormat;
+			modelShadowPipeline = SDL_CreateGPUGraphicsPipeline( device, &shadow );
+		}
+		if (vs) SDL_ReleaseGPUShader( device, vs );
+		if (fs) SDL_ReleaseGPUShader( device, fs );
+		if (shadowVs) SDL_ReleaseGPUShader( device, shadowVs );
+		if (shadowFs) SDL_ReleaseGPUShader( device, shadowFs );
+		if (flameFs) SDL_ReleaseGPUShader( device, flameFs );
+
+		const unsigned char black[4] = { 0, 0, 0, 255 };
+		blankTexture = UploadTexture( black, 1, 1 );
+		return modelPipeline && modelShadowPipeline && flamePipeline && blankTexture;
+	}
+
+	// An RGBA texture, copied to the GPU now
+	SDL_GPUTexture *UploadTexture( const unsigned char *pixels, int w, int h )
+	{
+		SDL_GPUTextureCreateInfo info;
+		SDL_zero( info );
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = w;
+		info.height = h;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		SDL_GPUTexture *texture = SDL_CreateGPUTexture( device, &info );
+		SDL_GPUTransferBufferCreateInfo transferInfo;
+		SDL_zero( transferInfo );
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = static_cast<Uint32>(w * h * 4);
+		SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+		if (texture && upload)
+		{
+			memcpy( SDL_MapGPUTransferBuffer( device, upload, false ), pixels, transferInfo.size );
+			SDL_UnmapGPUTransferBuffer( device, upload );
+			SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+			SDL_GPUTextureTransferInfo from;
+			SDL_zero( from );
+			from.transfer_buffer = upload;
+			from.pixels_per_row = w;
+			from.rows_per_layer = h;
+			SDL_GPUTextureRegion to;
+			SDL_zero( to );
+			to.texture = texture;
+			to.w = w;
+			to.h = h;
+			to.d = 1;
+			SDL_UploadToGPUTexture( copy, &from, &to, false );
+			SDL_EndGPUCopyPass( copy );
+			SDL_SubmitGPUCommandBuffer( cmd );
+		}
+		if (upload)
+			SDL_ReleaseGPUTransferBuffer( device, upload );
+		return texture;
+	}
+
 	// A mesh in a GPU buffer of its own, copied there now
 	Mesh UploadMesh( const SolidVertex *vertices, Uint32 count )
+	{
+		return UploadVertices( vertices, count, sizeof(SolidVertex) );
+	}
+
+	Mesh UploadVertices( const void *vertices, Uint32 count, Uint32 stride )
 	{
 		Mesh mesh = { NULL, 0 };
 		if (!count)
 			return mesh;
-		Uint32 size = count * sizeof(SolidVertex);
+		Uint32 size = count * stride;
 		SDL_GPUBufferCreateInfo info;
 		SDL_zero( info );
 		info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
@@ -690,63 +901,47 @@ struct GpuRenderer : public IRenderer
 		mesh.vertices = 0;
 	}
 
-	// The car, as the classic one (Car.cpp, CreateCarInVB): a wedge between its wheels, in the same
-	// colours, both cars alike. The wheels are round here, where the classic draws them as squares:
-	// tyres the size of those squares, centred on them, with a hub on the outside.
+	// The detailed car (render/gpu/car_model.cpp): its body and its two sizes of wheel, both cars alike
 	void UpdateCar( bool superLeague )
 	{
-		if (car.buffer && superLeague == carBuiltSuperLeague)
+		if (carBody.buffer && superLeague == carBuiltSuperLeague)
 			return;
-		ReleaseMesh( car );
+		ReleaseMesh( carBody );
+		ReleaseMesh( frontWheel );
+		ReleaseMesh( rearWheel );
 		carBuiltSuperLeague = superLeague;
+		if (!LoadCarModel( CAR_MODEL_FILE, carModel, superLeague ))
+			BuildCarModel( carModel, superLeague );
+		carBody = UploadVertices( carModel.body.data(), static_cast<Uint32>(carModel.body.size()), sizeof(ModelVertex) );
+		frontWheel = UploadVertices( carModel.frontWheel.data(), static_cast<Uint32>(carModel.frontWheel.size()), sizeof(ModelVertex) );
+		rearWheel = UploadVertices( carModel.rearWheel.data(), static_cast<Uint32>(carModel.rearWheel.size()), sizeof(ModelVertex) );
+		ReleaseMesh( carFlame );
+		carFlame = UploadVertices( carModel.flame.data(), static_cast<Uint32>(carModel.flame.size()), sizeof(ModelVertex) );
+	}
 
-		const float W = CAR_WIDTH, H = CAR_HEIGHT, L = CAR_LENGTH;
-		const float body[8][3] = {
-			{ -W / 4, -H / 8, -L / 2 }, { -3 * W / 16, H / 4, -L / 2 }, { 3 * W / 16, H / 4, -L / 2 }, { W / 4, -H / 8, -L / 2 },	// rear
-			{ -W / 4, -H / 8, L / 2 }, { -W / 4, 0, L / 2 }, { W / 4, 0, L / 2 }, { W / 4, -H / 8, L / 2 } };						// front
-		unsigned sides = TrackColour( SCR_BASE + (superLeague ? 21 : 12) );
-		unsigned ends = TrackColour( SCR_BASE + (superLeague ? 20 : 10) );
-		unsigned top = TrackColour( SCR_BASE + 15 );
-		unsigned bottom = TrackColour( SCR_BASE + (superLeague ? 19 : 9) );
-		const unsigned TYRE = 0x1c1c1e, HUB = 0x8c8c90;
+	// Where a car's wheels are, turned by how far it has rolled: the left ones mirrored, so their
+	// outsides face out
+	glm::mat4 WheelMatrix( const glm::mat4 &car, int w, float distance )
+	{
+		glm::mat4 m = glm::translate( car, carModel.wheelCentre[w] );
+		if (carModel.wheelCentre[w].x < 0.0f)
+			m = glm::scale( m, glm::vec3( -1.0f, 1.0f, 1.0f ) );
+		return glm::rotate( m, distance / carModel.wheelRadius[w], glm::vec3( 1.0f, 0.0f, 0.0f ) );
+	}
 
-		const int SEGMENTS = 20;
-		SolidVertex vertices[36 + 4 * SEGMENTS * 18], *out = vertices;	// body; per wheel segment: tread, inside, hub, ring
-		SolidVertex b[8];
-		for (int k = 0; k < 8; k++)
-			b[k] = MakeVertex( body[k][0], body[k][1], body[k][2], 0 );
-		AddQuad( out, Recolour( b[4], sides ), Recolour( b[5], sides ), Recolour( b[1], sides ), Recolour( b[0], sides ) );	// left
-		AddQuad( out, Recolour( b[3], sides ), Recolour( b[2], sides ), Recolour( b[6], sides ), Recolour( b[7], sides ) );	// right
-		AddQuad( out, Recolour( b[0], ends ), Recolour( b[1], ends ), Recolour( b[2], ends ), Recolour( b[3], ends ) );		// back
-		AddQuad( out, Recolour( b[7], ends ), Recolour( b[6], ends ), Recolour( b[5], ends ), Recolour( b[4], ends ) );		// front
-		AddQuad( out, Recolour( b[1], top ), Recolour( b[5], top ), Recolour( b[6], top ), Recolour( b[2], top ) );			// top
-		AddQuad( out, Recolour( b[3], bottom ), Recolour( b[7], bottom ), Recolour( b[4], bottom ), Recolour( b[0], bottom ) );	// bottom
-
-		// Wheels: across x from inner to outer, centred at height -H/8, radius H/8
-		const float radius = H / 8, centreY = -H / 8;
-		for (int w = 0; w < 4; w++)
+	// How far a car has rolled since the last picture: along its own forward direction
+	void Roll( WheelSpin &spin, const glm::mat4 &car )
+	{
+		glm::vec3 at = glm::vec3( car[3] );
+		glm::vec3 forward = glm::normalize( glm::mat3( car ) * glm::vec3( 0.0f, 0.0f, 1.0f ) );
+		if (spin.known)
 		{
-			float side = (w & 1) ? 1.0f : -1.0f;
-			float inner = side * W / 4, outer = side * W / 2;
-			float z = (w & 2) ? L / 2 : -L / 2;
-			SolidVertex innerCentre = MakeVertex( inner, centreY, z, TYRE ), outerCentre = MakeVertex( outer, centreY, z, HUB );
-			for (int s = 0; s < SEGMENTS; s++)
-			{
-				float a0 = 2 * kPi * s / SEGMENTS, a1 = 2 * kPi * (s + 1) / SEGMENTS;
-				float y0 = centreY + radius * cosf( a0 ), z0 = z + radius * sinf( a0 );
-				float y1 = centreY + radius * cosf( a1 ), z1 = z + radius * sinf( a1 );
-				AddQuad( out, MakeVertex( inner, y0, z0, TYRE ), MakeVertex( outer, y0, z0, TYRE ),
-						 MakeVertex( outer, y1, z1, TYRE ), MakeVertex( inner, y1, z1, TYRE ) );				// tread
-				AddTriangle( out, innerCentre, MakeVertex( inner, y1, z1, TYRE ), MakeVertex( inner, y0, z0, TYRE ) );
-				// the outside: the hub, and a ring of tyre round it
-				float hy0 = centreY + 0.55f * radius * cosf( a0 ), hz0 = z + 0.55f * radius * sinf( a0 );
-				float hy1 = centreY + 0.55f * radius * cosf( a1 ), hz1 = z + 0.55f * radius * sinf( a1 );
-				AddTriangle( out, outerCentre, MakeVertex( outer, hy0, hz0, HUB ), MakeVertex( outer, hy1, hz1, HUB ) );
-				AddQuad( out, MakeVertex( outer, hy0, hz0, TYRE ), MakeVertex( outer, y0, z0, TYRE ),
-						 MakeVertex( outer, y1, z1, TYRE ), MakeVertex( outer, hy1, hz1, TYRE ) );
-			}
+			float moved = glm::dot( at - spin.last, forward );
+			if (fabsf( moved ) < 400.0f)		// not when it's put back on the track
+				spin.distance = fmodf( spin.distance + moved, 2 * kPi * 24.0f * 29.0f );
 		}
-		car = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
+		spin.known = true;
+		spin.last = at;
 	}
 
 	void CreateStaticMeshes( void )
@@ -883,7 +1078,58 @@ struct GpuRenderer : public IRenderer
 	{
 		const Mesh *mesh;
 		glm::mat4 model;
+		bool detailed;			// a detailed model (ModelVertex)
 	};
+
+	void AddCarCasters( Caster *casters, int &count, const glm::mat4 &car, float distance )
+	{
+		Caster body = { &carBody, car, true };
+		casters[count++] = body;
+		for (int w = 0; w < 4; w++)
+		{
+			Caster wheel = { w < 2 ? &frontWheel : &rearWheel, WheelMatrix( car, w, distance ), true };
+			casters[count++] = wheel;
+		}
+	}
+
+	// A detailed model, with its materials
+	void DrawModel( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const Mesh &mesh, const glm::mat4 &viewProjection,
+					const glm::mat4 &model, SDL_GPUTexture *instruments )
+	{
+		if (!mesh.buffer)
+			return;
+		SolidUniforms u = { viewProjection, model };
+		SDL_BindGPUGraphicsPipeline( pass, modelPipeline );
+		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+		SDL_GPUTextureSamplerBinding maps[3] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler },
+												 { instruments ? instruments : blankTexture, sampler } };
+		SDL_BindGPUFragmentSamplers( pass, 0, maps, 3 );
+		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
+		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
+		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
+	}
+
+	// Flames, with the uniforms already pushed (ModelParams: boost and time)
+	void DrawFlames( SDL_GPURenderPass *pass, SDL_GPUCommandBuffer *cmd, const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model )
+	{
+		if (!mesh.buffer)
+			return;
+		SolidUniforms u = { viewProjection, model };
+		SDL_BindGPUGraphicsPipeline( pass, flamePipeline );
+		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
+		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
+		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
+	}
+
+	void DrawCar( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &car,
+				  float distance, const ModelParams &params )
+	{
+		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
+		DrawModel( cmd, pass, carBody, viewProjection, car, NULL );
+		for (int w = 0; w < 4; w++)
+			DrawModel( cmd, pass, w < 2 ? frontWheel : rearWheel, viewProjection, WheelMatrix( car, w, distance ), NULL );
+	}
 
 	// One shadow map: the casters' distance from the sun
 	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count )
@@ -899,7 +1145,7 @@ struct GpuRenderer : public IRenderer
 		depth.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, NULL, 0, &depth );
 		for (int i = 0; i < count; i++)
-			DrawMesh( cmd, pass, shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
+			DrawMesh( cmd, pass, casters[i].detailed ? modelShadowPipeline : shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
 		SDL_EndGPURenderPass( pass );
 	}
 
@@ -955,8 +1201,23 @@ struct GpuRenderer : public IRenderer
 		if (!line)
 			return;
 		TTF_SetTextString( line, text, 0 );
-		TextItem item = { line, x, y, colour };
+		TextItem item = { line, x, y, colour, textLayer };
 		textItems[textItemCount++] = item;
+	}
+
+	// A line of text centred on x
+	void AddTextCentred( FontLines &f, float x, float y, int colour, const char *format, ... )
+	{
+		if (!f.font)
+			return;
+		char text[256];
+		va_list args;
+		va_start( args, format );
+		vsnprintf( text, sizeof(text), format, args );
+		va_end( args );
+		int w = 0, h = 0;
+		TTF_GetStringSize( f.font, text, 0, &w, &h );
+		AddText( f, x - w / 2.0f, y, colour, "%s", text );
 	}
 
 	// Room in the GPU buffers for this many vertices and indices
@@ -993,6 +1254,7 @@ struct GpuRenderer : public IRenderer
 	struct TextDraw
 	{
 		int colour;
+		int layer;
 		SDL_GPUTexture *atlas;
 		Uint32 firstIndex, indices;
 		Sint32 vertexOffset;
@@ -1029,6 +1291,7 @@ struct GpuRenderer : public IRenderer
 				for (int k = 0; k < s->num_indices; k++)
 					ix[indexAt + k] = static_cast<Uint32>(s->indices[k]);
 				draws[n].colour = items[i].colour;
+				draws[n].layer = items[i].layer;
 				draws[n].atlas = s->atlas_texture;
 				draws[n].firstIndex = indexAt;
 				draws[n].indices = s->num_indices;
@@ -1056,12 +1319,13 @@ struct GpuRenderer : public IRenderer
 		return n;
 	}
 
-	void DrawText( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const TextDraw *draws, int count )
+	// The text for one layer, on a target w by h pixels
+	void DrawText( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const TextDraw *draws, int count, int layer, int w, int h )
 	{
 		if (!count)
 			return;
 		float m[16];
-		PixelsToClip( m, width, height );
+		PixelsToClip( m, w, h );
 		SDL_BindGPUGraphicsPipeline( pass, textPipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, m, sizeof(m) );
 		SDL_GPUBufferBinding vb = { vertexBuffer, 0 };
@@ -1071,6 +1335,8 @@ struct GpuRenderer : public IRenderer
 		int colour = -1;
 		for (int i = 0; i < count; i++)
 		{
+			if (draws[i].layer != layer)
+				continue;
 			if (draws[i].colour != colour)
 			{
 				colour = draws[i].colour;
@@ -1082,53 +1348,36 @@ struct GpuRenderer : public IRenderer
 		}
 	}
 
-	// The cockpit: the atlas, and the pipeline that draws its pieces
-	bool CreateCockpit( void )
+	// The pipeline for flat-coloured rectangles (the display's bars and marks), and the display:
+	// a texture the instruments are drawn into each picture, with the screen's pipelines
+	bool CreateSprites( void )
 	{
-		InitAtlasCoord();
-		int w = 0, h = 0, n = 0;
-		unsigned char *pixels = stbi_load( "Bitmap/atlas.png", &w, &h, &n, 4 );
-		if (!pixels)
-			return false;
-		SDL_GPUTextureCreateInfo info;
-		SDL_zero( info );
-		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = w;
-		info.height = h;
-		info.layer_count_or_depth = 1;
-		info.num_levels = 1;
-		atlasTexture = SDL_CreateGPUTexture( device, &info );
 		SDL_GPUTransferBufferCreateInfo transferInfo;
 		SDL_zero( transferInfo );
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = static_cast<Uint32>(w * h * 4);
-		SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer( device, &transferInfo );
-		if (atlasTexture && upload)
+
+		SDL_GPUTextureCreateInfo info;
+		SDL_zero( info );
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = INSTRUMENTS_WIDTH;
+		info.height = INSTRUMENTS_HEIGHT;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		instruments = SDL_CreateGPUTexture( device, &info );
+		if (sampleCount != SDL_GPU_SAMPLECOUNT_1)
 		{
-			memcpy( SDL_MapGPUTransferBuffer( device, upload, false ), pixels, transferInfo.size );
-			SDL_UnmapGPUTransferBuffer( device, upload );
-			SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
-			SDL_GPUTextureTransferInfo from;
-			SDL_zero( from );
-			from.transfer_buffer = upload;
-			from.pixels_per_row = w;
-			from.rows_per_layer = h;
-			SDL_GPUTextureRegion to;
-			SDL_zero( to );
-			to.texture = atlasTexture;
-			to.w = w;
-			to.h = h;
-			to.d = 1;
-			SDL_UploadToGPUTexture( copy, &from, &to, false );
-			SDL_EndGPUCopyPass( copy );
-			SDL_SubmitGPUCommandBuffer( cmd );
+			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+			info.sample_count = sampleCount;
+			instrumentsMsaa = SDL_CreateGPUTexture( device, &info );
 		}
-		if (upload)
-			SDL_ReleaseGPUTransferBuffer( device, upload );
-		stbi_image_free( pixels );
+		info.format = depthFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		info.sample_count = sampleCount;
+		instrumentsDepth = SDL_CreateGPUTexture( device, &info );
+		if (!instruments || !instrumentsDepth)
+			return false;
 
 		SDL_GPUBufferCreateInfo bufferInfo;
 		SDL_zero( bufferInfo );
@@ -1187,24 +1436,10 @@ struct GpuRenderer : public IRenderer
 		}
 		if (vs) SDL_ReleaseGPUShader( device, vs );
 		if (fs) SDL_ReleaseGPUShader( device, fs );
-		return atlasTexture && spriteBuffer && spriteTransfer && spritePipeline;
+		return spriteBuffer && spriteTransfer && spritePipeline;
 	}
 
-	// A rectangle of the atlas, as Car.cpp's AddQuad: mirrored if revX, only the first part (w) of its width
-	void AddSprite( float x1, float y1, float x2, float y2, int idx, int revX, float w )
-	{
-		float u1 = revX ? atlas_tx2[idx] : atlas_tx1[idx], v1 = atlas_ty1[idx];
-		float u2 = revX ? atlas_tx1[idx] : atlas_tx2[idx], v2 = atlas_ty2[idx];
-		if (w != 1.0f)
-			u2 = u1 + (u2 - u1) * w;
-#ifdef linux
-		// Atlas.cpp counts v up from the bottom there, for OpenGL; GPU textures count down from the top
-		v1 = 1.0f - v1;
-		v2 = 1.0f - v2;
-#endif
-		AddRectangle( x1, y1, x2, y2, u1, v1, u2, v2, 0xffffff );
-	}
-
+	// A rectangle: of a texture, or (u1 below 0) of a plain colour
 	void AddRectangle( float x1, float y1, float x2, float y2, float u1, float v1, float u2, float v2, unsigned rgb )
 	{
 		if (spriteCount + 6 > MAX_SPRITE_VERTICES)
@@ -1218,74 +1453,191 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// The cockpit, as the classic draws it (Car.cpp, DrawCockpit), from the game state
-	void AddCockpit( const GameState &state, bool wide )
+	// The 3D cockpit (render/gpu/cockpit_model.cpp), for the league
+	void UpdateCockpit( bool superLeague )
+	{
+		if (cockpitBody.buffer && superLeague == cockpitBuiltSuperLeague)
+			return;
+		ReleaseMesh( cockpitBody );
+		ReleaseMesh( cockpitWheel );
+		ReleaseMesh( cockpitArms );
+		cockpitBuiltSuperLeague = superLeague;
+		if (!LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
+			BuildCockpitModel( cockpitModel, superLeague );
+		cockpitBody = UploadVertices( cockpitModel.body.data(), static_cast<Uint32>(cockpitModel.body.size()), sizeof(ModelVertex) );
+		cockpitWheel = UploadVertices( cockpitModel.wheel.data(), static_cast<Uint32>(cockpitModel.wheel.size()), sizeof(ModelVertex) );
+		cockpitArms = UploadVertices( cockpitModel.arms.data(), static_cast<Uint32>(cockpitModel.arms.size()), sizeof(ModelVertex) );
+		ReleaseMesh( cockpitFlame );
+		cockpitFlame = UploadVertices( cockpitModel.flame.data(), static_cast<Uint32>(cockpitModel.flame.size()), sizeof(ModelVertex) );
+		ReleaseMesh( cockpitSteering );
+		cockpitSteering = UploadVertices( cockpitModel.steering.data(), static_cast<Uint32>(cockpitModel.steering.size()), sizeof(ModelVertex) );
+	}
+
+	// The cockpit's display, in its texture's pixels (INSTRUMENTS_WIDTH by INSTRUMENTS_HEIGHT): lap,
+	// boost and the gap to the opponent on the left, as the classic dashboard has them; the speed
+	// scale and bar across the rest; a boost light
+	void BuildDisplay( const GameState &state )
 	{
 		const PlayerView &p = state.player;
-		bool league = state.race.super_league;
-		float scaleX = width / (wide ? static_cast<float>(BASE_WIDTH_WIDESCREEN) : static_cast<float>(BASE_WIDTH_STANDARD));
-		float scaleY = height / static_cast<float>(BASE_HEIGHT);
-		float Wide = wide ? COCKPIT_WIDESCREEN_OFFSET : 0.0f;
+		textLayer = ON_DISPLAY;
+		SetFontSize( dialFont, 58 );
+		SetFontSize( dialSmallFont, 26 );
 
-		// The front wheels: turning, and moving up and down with the road
-		float below = static_cast<float>(p.front_left_below_road >> 6);
-		float X1 = (Wide + COCKPIT_WHEEL_LEFT_OFFSET) * 2 * scaleX, X2 = ((Wide + COCKPIT_WHEEL_LEFT_OFFSET) * 2 + 2 * COCKPIT_WHEEL_WIDTH) * scaleX;
-		float Y1 = (480.0f - COCKPIT_WHEEL_HEIGHT * 2.4f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
-		float Y2 = (480.0f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
-		AddSprite( X1, Y1, X2, Y2, eWheel0 + (p.left_wheel_angle >> 16) % 6, 0, 1 );
-		below = static_cast<float>(p.front_right_below_road >> 6);
-		X1 = (Wide * 2.f + 640.f - COCKPIT_WHEEL_LEFT_OFFSET * 2.f - COCKPIT_WHEEL_WIDTH * 2) * scaleX;
-		X2 = (Wide * 2.f + 640.f - COCKPIT_WHEEL_LEFT_OFFSET * 2.f) * scaleX;
-		Y1 = (480.0f - COCKPIT_WHEEL_HEIGHT * 2.4f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
-		Y2 = (480.0f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
-		AddSprite( X1, Y1, X2, Y2, eWheel0 + (p.right_wheel_angle >> 16) % 6, 1, 1 );
+		// panels behind the readouts, a little lighter than the glass
+		AddRectangle( 16, 18, 318, 238, -1, 0, -1, 0, 0x0b1a1e );
+		AddRectangle( 340, 18, 1008, 238, -1, 0, -1, 0, 0x0b1a1e );
 
-		// The engine, and its flames while the boost is on: a frame every two game ticks (50 a second)
-		int engineFrame = eEngine;
+		char lap[24] = "-";
+		if (p.lap > 0)
+			snprintf( lap, sizeof(lap), "%ld", p.lap );
+		AddText( dialSmallFont, 34, 26, DIM, "LAP" );
+		AddText( dialSmallFont, 176, 26, DIM, "BOOST" );
+		AddText( dialFont, 34, 52, AMBER, "%s", lap );
+		AddText( dialFont, 176, 52, AMBER, "%02ld", p.boost_left );
+		AddText( dialSmallFont, 34, 142, DIM, "GAP" );
+		SetFontSize( dialMidFont, 44 );
+		AddTextCentred( dialMidFont, 167.0f, 174, AMBER, "%+05ld", state.opponent.distance );
+
+		// The speed scale, 0 to 240 as the classic bar, numbered as the classic dashboard
+		const float x0 = 380.0f, x1 = 980.0f;
+		const float perUnit = (x1 - x0) / COCKPIT_SPEED_MAX;
+		for (int v = 0; v <= COCKPIT_SPEED_MAX; v += 10)
+		{
+			float x = x0 + v * perUnit;
+			bool major = (v - 50) % 30 == 0 && v >= 50;
+			AddRectangle( x - 1.5f, major ? 92.0f : 104.0f, x + 1.5f, 120.0f, -1, 0, -1, 0, major ? 0x9fe6ff : 0x3d6670 );
+			if (major)
+				AddText( dialSmallFont, x - (v >= 100 ? 22.0f : 15.0f), 52, PALE, "%d", v );
+		}
+		AddText( dialSmallFont, 360, 26, DIM, "SPEED" );
+		long speed = p.speed;
+		bool over = speed > COCKPIT_SPEED_MAX;
+		float filled = (over ? speed - COCKPIT_SPEED_MAX : speed) * perUnit;
+		if (filled > x1 - x0) filled = x1 - x0;
+		AddRectangle( x0, 130.0f, x1, 166.0f, -1, 0, -1, 0, 0x10262c );
+		if (filled > 0.0f)
+			AddRectangle( x0, 130.0f, x0 + filled, 166.0f, -1, 0, -1, 0, over ? 0xffb400 : 0xffee30 );
+
+		// The boost reserve: a block for each unit the race started with, emptying as it's used
+		// (there's no more until the next race), red when it's nearly gone
+		// (in the left panel under the number, where the steering wheel doesn't hide it)
+		const float r0 = 34.0f, r1 = 302.0f, rTop = 116.0f, rBottom = 132.0f;
+		long full = p.boost_full > 0 ? p.boost_full : 1, left = p.boost_left < 0 ? 0 : p.boost_left > full ? full : p.boost_left;
+		bool low = left * 5 <= full;
+		int lit = low ? 0xff3a20 : 0x30c8ff, unlit = 0x10262c;
+		if (full <= 60)
+		{
+			float step = (r1 - r0) / full, gap = step > 6.0f ? 2.0f : 1.0f;
+			for (long u = 0; u < full; u++)
+				AddRectangle( r0 + u * step, rTop, r0 + (u + 1) * step - gap, rBottom, -1, 0, -1, 0, u < left ? lit : unlit );
+		}
+		else
+		{
+			AddRectangle( r0, rTop, r1, rBottom, -1, 0, -1, 0, unlit );
+			AddRectangle( r0, rTop, r0 + (r1 - r0) * left / full, rBottom, -1, 0, -1, 0, lit );
+		}
+
+		// boost light
+		AddRectangle( 860, 190, 1000, 228, -1, 0, -1, 0, p.boost_on ? 0xff5a10 : 0x1c1612 );
+		AddText( dialSmallFont, 880, 194, p.boost_on ? WHITE : DIM, "BOOST" );
+		textLayer = ON_SCREEN;
+	}
+
+	// The display drawn into its texture
+	void DrawDisplay( SDL_GPUCommandBuffer *cmd, const TextDraw *draws, int textDraws )
+	{
+		SDL_GPUColorTargetInfo colour;
+		SDL_zero( colour );
+		colour.load_op = SDL_GPU_LOADOP_CLEAR;
+		colour.clear_color.r = 0.012f;
+		colour.clear_color.g = 0.026f;
+		colour.clear_color.b = 0.032f;
+		colour.clear_color.a = 1.0f;
+		if (instrumentsMsaa)
+		{
+			colour.texture = instrumentsMsaa;
+			colour.store_op = SDL_GPU_STOREOP_RESOLVE;
+			colour.resolve_texture = instruments;
+			colour.cycle = true;
+		}
+		else
+		{
+			colour.texture = instruments;
+			colour.store_op = SDL_GPU_STOREOP_STORE;
+			colour.cycle = true;
+		}
+		SDL_GPUDepthStencilTargetInfo depth;
+		SDL_zero( depth );
+		depth.texture = instrumentsDepth;
+		depth.clear_depth = 0.0f;
+		depth.load_op = SDL_GPU_LOADOP_CLEAR;
+		depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &colour, 1, &depth );
+		DrawSprites( cmd, pass, screenSprites, spriteCount - screenSprites, INSTRUMENTS_WIDTH, INSTRUMENTS_HEIGHT );
+		DrawText( cmd, pass, draws, textDraws, ON_DISPLAY, INSTRUMENTS_WIDTH, INSTRUMENTS_HEIGHT );
+		SDL_EndGPURenderPass( pass );
+	}
+
+	// The cockpit, from the driver's eye: eye is the eye's place in the world (cockpit_model.h:
+	// +z ahead, +y up, +x right)
+	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
+					  const GameState &state )
+	{
+		const PlayerView &p = state.player;
+		ModelParams params;
+		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
+		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
+								  static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
+		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
+		DrawModel( cmd, pass, cockpitBody, viewProjection, eye, instruments );
+
+		// The steering wheel, turned with the steering: eased, as hands would turn it, and a
+		// twelfth of a turn at full lock (clockwise, as the driver sees it, to the right)
+		if (cockpitSteering.buffer)
+		{
+			Uint64 now = SDL_GetTicksNS();
+			float seconds = steeringTime ? static_cast<float>( static_cast<double>(now - steeringTime) / 1e9 ) : 0.0f;
+			steeringTime = now;
+			float target = static_cast<float>(p.steering) / COCKPIT_FULL_LOCK * COCKPIT_STEERING_TURN;
+			steeringTurn += (target - steeringTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
+			glm::mat4 s = glm::translate( eye, cockpitModel.steeringCentre );
+			s = glm::rotate( s, steeringTurn, cockpitModel.steeringAxis );
+			DrawModel( cmd, pass, cockpitSteering, viewProjection, s, NULL );
+		}
+
+		// The front wheels, turning as the classic's pictures do, and pushed up when they're below
+		// the road (as far up the screen as the classic moves them, at the wheels' distance)
+		const long below[2] = { p.front_left_below_road >> 6, p.front_right_below_road >> 6 };
+		const long turned[2] = { p.left_wheel_angle, p.right_wheel_angle };
+		for (int w = 0; w < 2; w++)
+		{
+			glm::vec3 centre = cockpitModel.wheelCentre[w];
+			float lift = static_cast<float>(below[w]) / (BASE_HEIGHT / 2.0f) * centre.z * tanf( kPi / 8 );
+			float angle = static_cast<float>( fmod( static_cast<double>(turned[w]) / 65536.0, 48.0 ) ) * 2 * kPi / 48.0f;
+			glm::mat4 m = glm::translate( eye, centre + glm::vec3( 0.0f, lift, 0.0f ) );
+			if (w == 0)
+				m = glm::scale( m, glm::vec3( -1.0f, 1.0f, 1.0f ) );
+			DrawModel( cmd, pass, cockpitWheel, viewProjection, glm::rotate( m, angle, glm::vec3( 1.0f, 0.0f, 0.0f ) ), NULL );
+
+			glm::vec3 pivot = cockpitModel.armPivot[w];
+			float reach = fabsf( centre.x - pivot.x ) - cockpitModel.hubInset;
+			glm::mat4 a = glm::translate( eye, pivot );
+			if (w == 0)
+				a = glm::scale( a, glm::vec3( -1.0f, 1.0f, 1.0f ) );
+			a = glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) );
+			DrawModel( cmd, pass, cockpitArms, viewProjection, a, NULL );
+		}
 		if (p.boost_on)
 		{
-			const int engineframes[8] = { 0, 0, 0, 1, 2, 2, 2, 1 };
-			long frame = static_cast<long>(DXUTGetTime() * 50.0) % 16;
-			engineFrame = eEngineFlames0 + engineframes[frame >> 1];
+			ModelParams boost = params;
+			boost.state.z = 1.0f;
+			SDL_PushGPUFragmentUniformData( cmd, 1, &boost, sizeof(boost) );
+			DrawFlames( pass, cmd, cockpitFlame, viewProjection, eye );
 		}
-		if (wide)
-		{
-			AddSprite( 0.0f, COCKPIT_WLEFT_Y_OFFSET * 2.4f * scaleY, COCKPIT_WLEFT_X_OFFSET * 2.f * scaleX, 480.0f * scaleY,
-					   league ? eCockpitWL2 : eCockpitWL, 0, 1 );
-			AddSprite( (800.f - COCKPIT_WRIGHT_X_OFFSET) * scaleX, COCKPIT_WRIGHT_Y_OFFSET * 2.4f * scaleY, 800.f * scaleX, 480.0f * scaleY,
-					   league ? eCockpitWR2 : eCockpitWR, 0, 1 );
-		}
-		AddSprite( (Wide + COCKPIT_ENGINE_X_OFFSET) * 2.0f * scaleX, COCKPIT_ENGINE_Y_OFFSET * 2.4f * scaleY,
-				   (Wide + COCKPIT_ENGINE_X_OFFSET + COCKPIT_ENGINE_WIDTH) * 2.0f * scaleX, (COCKPIT_ENGINE_Y_OFFSET + COCKPIT_ENGINE_HEIGHT) * 2.4f * scaleY,
-				   engineFrame, 0, 1 );
-		AddSprite( (Wide + COCKPIT_TOP_X_OFFSET) * 2.f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET + COCKPIT_TOP_WIDTH) * 2.f * scaleX,
-				   COCKPIT_TOP_HEIGHT * 2.4f * scaleY, league ? eCockpitTop2 : eCockpitTop, 0, 1 );
-		AddSprite( Wide * 2.f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET) * 2.f * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY,
-				   league ? eCockpitLeft2 : eCockpitLeft, 0, 1 );
-		AddSprite( (Wide + COCKPIT_RIGHT_X_OFFSET) * 2.f * scaleX, 0.0f, (640.0f + Wide * 2.f) * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY,
-				   league ? eCockpitRight2 : eCockpitRight, 0, 1 );
-		AddSprite( Wide * 2 * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY, (640.0f + Wide * 2.f) * scaleX, 480.0f * scaleY,
-				   league ? eCockpitBottom2 : eCockpitBottom, 0, 1 );
-
-		// Damage: the crack along the top, and the holes
-		if (p.damage)
-		{
-			float damage = static_cast<float>(p.damage);
-			if (damage > COCKPIT_TOP_WIDTH) damage = COCKPIT_TOP_WIDTH;
-			AddSprite( (Wide + COCKPIT_TOP_X_OFFSET) * 2.0f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET + damage) * 2.0f * scaleX,
-					   COCKPIT_DAMAGE_HEIGHT * 2.4f * scaleY, league ? eCracking2 : eCracking, 0, damage / COCKPIT_TOP_WIDTH );
-		}
-		for (long i = 0; i < p.holes; i++)
-		{
-			float holeX1 = (Wide + COCKPIT_HOLE_X_OFFSET + COCKPIT_HOLE_SPACING * i) * 2 * scaleX, holeX2 = holeX1 + COCKPIT_HOLE_WIDTH * 2.0f * scaleX;
-			AddSprite( holeX1, 0.0f, holeX2, COCKPIT_DAMAGE_HEIGHT * 2.4f * scaleY, league ? eHole2 : eHole, 0, 1 );
-		}
-
-		// The speed bar: yellow, then orange from the top of the scale on
-		long speed = p.speed;
-		float filled = ((speed > COCKPIT_SPEEDBAR_MAX) ? (speed - COCKPIT_SPEEDBAR_MAX) : speed) / static_cast<float>(COCKPIT_SPEEDBAR_MAX) * COCKPIT_SPEEDBAR_WIDTH;
-		float speedX1 = (Wide * 2.f + COCKPIT_SPEEDBAR_X_OFFSET) * scaleX, speedX2 = (Wide * 2.f + COCKPIT_SPEEDBAR_X_OFFSET + filled) * scaleX;
-		float speedY1 = (480.0f - COCKPIT_SPEEDBAR_Y_OFFSET) * scaleY, speedY2 = (480.0f - COCKPIT_SPEEDBAR_Y_OFFSET + COCKPIT_SPEEDBAR_HEIGHT) * scaleY;
-		AddRectangle( speedX1, speedY1, speedX2, speedY2, -1, 0, -1, 0, (speed > COCKPIT_SPEEDBAR_MAX) ? 0xffcc00 : 0xffff00 );
 	}
 
 	// The text, as the classic shows it (StuntCarRacer.cpp: RenderText, HandleTrackMenu,
@@ -1294,7 +1646,7 @@ struct GpuRenderer : public IRenderer
 	{
 		textItemCount = 0;
 		spriteCount = 0;
-		statsFont.used = smallFont.used = largeFont.used = 0;
+		statsFont.used = smallFont.used = largeFont.used = dialFont.used = dialMidFont.used = dialSmallFont.used = 0;
 
 		bool wide = width * 2 >= height * 3;		// widescreen (800 x 480) rather than 640 x 480
 		float textScale = width / (wide ? static_cast<float>(BASE_WIDTH_WIDESCREEN) : static_cast<float>(BASE_WIDTH_STANDARD));
@@ -1350,8 +1702,6 @@ struct GpuRenderer : public IRenderer
 			}
 			default:	// GAME_IN_PROGRESS, GAME_OVER
 			{
-				if (!state.camera.outside)
-					AddCockpit( state, wide );
 				float centre = static_cast<float>(static_cast<int>((250 + (wide ? 80 : 0)) * textScale));
 				double now = DXUTGetTime();
 
@@ -1362,8 +1712,11 @@ struct GpuRenderer : public IRenderer
 					AddText( smallFont, centre, static_cast<float>(static_cast<int>(H - 15 * 20 * textScale)), YELLOW, "Opponent: %s", name );
 				}
 
-				// The dashboard: lap, boost, and how far the opponent is ahead or behind
+				// The dashboard: lap, boost, and how far the opponent is ahead or behind. In the
+				// cockpit it's on the display (BuildDisplay); outside, it's here, as the classic has it.
 				float scaleY = H / BASE_HEIGHT;
+				if (state.camera.outside)
+				{
 				char lap[24] = "  ";
 				if (state.player.lap > 0)
 					snprintf( lap, sizeof(lap), "%ld", state.player.lap );
@@ -1372,6 +1725,7 @@ struct GpuRenderer : public IRenderer
 						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 52.0f) * scaleY)), BLACK, "L%s        B%02ld", lap, state.player.boost_left );
 				AddText( smallFont, static_cast<float>(static_cast<int>(((distance >= 0 ? 69 : 76) + (wide ? 80 : 0)) * textScale)),
 						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 29.0f) * scaleY)), BLACK, "         %+05ld", distance );
+				}
 
 				// The end of the race: won or lost, flashing, for six seconds, then GAME OVER
 				if (state.race.finished)
@@ -1415,19 +1769,20 @@ struct GpuRenderer : public IRenderer
 		SDL_EndGPUCopyPass( copy );
 	}
 
-	void DrawSprites( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass )
+	// Sprites first to first + count, on a target w by h pixels
+	void DrawSprites( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, Uint32 first, Uint32 count, int w, int h )
 	{
-		if (!spriteCount)
+		if (!count)
 			return;
 		float m[16];
-		PixelsToClip( m, width, height );
+		PixelsToClip( m, w, h );
 		SDL_BindGPUGraphicsPipeline( pass, spritePipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, m, sizeof(m) );
-		SDL_GPUTextureSamplerBinding binding = { atlasTexture, sampler };
+		SDL_GPUTextureSamplerBinding binding = { blankTexture, sampler };
 		SDL_BindGPUFragmentSamplers( pass, 0, &binding, 1 );
 		SDL_GPUBufferBinding vb = { spriteBuffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &vb, 1 );
-		SDL_DrawGPUPrimitives( pass, spriteCount, 1, 0, 0 );
+		SDL_DrawGPUPrimitives( pass, count, 1, first, 0 );
 	}
 
 	void DrawFrame( const GameState &state, double fraction )
@@ -1435,6 +1790,8 @@ struct GpuRenderer : public IRenderer
 		ApplySwapInterval();
 		UpdateTrack( state );
 		UpdateCar( state.race.super_league );
+		UpdateCockpit( state.race.super_league );
+		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside;
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
@@ -1452,9 +1809,14 @@ struct GpuRenderer : public IRenderer
 
 		// The cockpit, dashboard and text: built, then copied to the GPU before the picture is drawn
 		BuildOverlay( state );
-		TextDraw draws[64];
-		int textDraws = UploadText( cmd, draws, 64 );
+		screenSprites = spriteCount;
+		if (inCockpit)
+			BuildDisplay( state );
+		TextDraw draws[96];
+		int textDraws = UploadText( cmd, draws, 96 );
 		UploadSprites( cmd );
+		if (inCockpit)
+			DrawDisplay( cmd, draws, textDraws );
 
 		ScenePoses poses = PosesFor( state, fraction );
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
@@ -1464,26 +1826,23 @@ struct GpuRenderer : public IRenderer
 		glm::vec3 camera = glm::vec3( glm::inverse( poses.view )[3] );
 
 		const glm::mat4 identity( 1.0f );
-		Caster casters[3];
+		Caster casters[16];
 		int casterCount = 0;
 		if (state.race.track >= 0 && track.buffer)
 		{
-			casters[casterCount].mesh = &track;
-			casters[casterCount++].model = identity;
+			Caster c = { &track, identity, false };
+			casters[casterCount++] = c;
 		}
 		bool showOpponent = poses.racing || state.race.mode == 1;		// TRACK_PREVIEW shows the opponent
+		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
 		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
 		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
+		Roll( opponentSpin, opponentModel );
+		Roll( playerSpin, playerModel );
 		if (showOpponent)
-		{
-			casters[casterCount].mesh = &car;
-			casters[casterCount++].model = opponentModel;
-		}
+			AddCarCasters( casters, casterCount, opponentModel, opponentSpin.distance );
 		if (poses.racing)
-		{
-			casters[casterCount].mesh = &car;
-			casters[casterCount++].model = playerModel;
-		}
+			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance );
 
 		// The shadow maps: the near one centred a little ahead of the camera, along the ground
 		glm::vec4 ahead = clipToDirection * glm::vec4( 0.0f, 0.0f, 0.5f, 1.0f );
@@ -1522,6 +1881,10 @@ struct GpuRenderer : public IRenderer
 		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depth.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &colour, 1, &depth );
+		// The world's depths, then the cockpit's in front of them all (reversed depth: 1 is nearest)
+		SDL_GPUViewport worldDepths = { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, COCKPIT_DEPTHS };
+		SDL_GPUViewport cockpitDepths = { 0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), COCKPIT_DEPTHS, 1.0f };
+		SDL_SetGPUViewport( pass, &worldDepths );
 
 		// The sky and the haze, for all the fragment shaders: pushed once, used by every draw after
 		AtmosphereUniforms atmosphere;
@@ -1541,13 +1904,31 @@ struct GpuRenderer : public IRenderer
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, true );
 		if (state.race.track >= 0)
 			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true );
+		ModelParams params;
+		params.state = glm::vec4( 0.0f, 0.0f, 0.0f, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		params.options = glm::vec4( 0.0f );
 		if (showOpponent)
-			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, opponentModel, true );
+			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
 		if (poses.racing && state.camera.outside)
-			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, playerModel, true );
+		{
+			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
+			if (state.player.boost_on)
+			{
+				ModelParams boost = params;
+				boost.state.z = 1.0f;
+				SDL_PushGPUFragmentUniformData( cmd, 1, &boost, sizeof(boost) );
+				DrawFlames( pass, cmd, carFlame, viewProjection, playerModel );
+			}
+		}
 
-		DrawSprites( cmd, pass );
-		DrawText( cmd, pass, draws, textDraws );
+		if (inCockpit)
+		{
+			SDL_SetGPUViewport( pass, &cockpitDepths );
+			glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
+			DrawCockpit( cmd, pass, viewProjection, eye, state );
+		}
+		DrawSprites( cmd, pass, 0, screenSprites, width, height );
+		DrawText( cmd, pass, draws, textDraws, ON_SCREEN, width, height );
 		SDL_EndGPURenderPass( pass );
 		SDL_SubmitGPUCommandBuffer( cmd );
 	}
