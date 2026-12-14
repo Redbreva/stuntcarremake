@@ -20,13 +20,25 @@ layout(location = 0) out vec4 outColour;
 #include "include/sky.glsl"
 
 layout(set = 2, binding = 2) uniform sampler2D instruments;	// the dashboard's display
+layout(set = 2, binding = 3) uniform sampler2DShadow shadowCockpitMap;	// the cockpit's own shadows
 
 // What changes from model to model (render/gpu/gpu_renderer.cpp, ModelParams)
 layout(set = 3, binding = 1) uniform Model
 {
 	vec4 state;			// x: damage (0 to 1 along the frame's top), y: holes, z: boost, w: seconds
 	vec4 options;		// x: 1 for the cockpit
+	mat4 shadowCockpit;	// the world to the cockpit's shadow map
 };
+
+// The cockpit's shadows on itself: the cage, the steering wheel and the front wheels' arms
+float SunlightCockpit( vec3 world, vec3 normal )
+{
+	vec3 towardsSun = dot(normal, sun.xyz) < 0.0 ? -normal : normal;
+	vec3 at = InMap(shadowCockpit, world + towardsSun * 0.6 + sun.xyz * 0.6);
+	if (at.z >= 1.0 || any(lessThan(at.xy, vec2(0.0))) || any(greaterThan(at.xy, vec2(1.0))))
+		return 1.0;
+	return SunIn(shadowCockpitMap, at);
+}
 
 const float PI = 3.14159265;
 const int PLAIN = 0, PAINT = 1, CHROME = 2, BRUSHED = 3, CAST = 4, TYRE = 5, CARBON = 6, PADDING = 7,
@@ -324,7 +336,8 @@ void main()
 
 	n = Bumped(n, inWorld, height);
 	float sunlight = dot(n, sun.xyz) <= 0.0 ? 0.0
-				   : options.x > 0.5 ? SunlightFar(inWorld, normalize(inNormal)) : Sunlight(inWorld, normalize(inNormal));
+				   : options.x > 0.5 ? min(SunlightFar(inWorld, normalize(inNormal)), SunlightCockpit(inWorld, normalize(inNormal)))
+				   : Sunlight(inWorld, normalize(inNormal));
 	vec3 colour = Shade(base, metal, rough, n, v, ao, coat, sunlight);
 
 	// A soft shoulder instead of clipping bright highlights

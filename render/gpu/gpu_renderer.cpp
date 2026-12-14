@@ -105,6 +105,9 @@ const float HAZE_DISTANCE = 140000.0f;
 const Uint32 SHADOW_NEAR_SIZE = 4096, SHADOW_FAR_SIZE = 2048;
 const float SHADOW_NEAR_HALF = 12000.0f, SHADOW_NEAR_DEPTH = 60000.0f;
 const float SHADOW_FAR_HALF = 52000.0f, SHADOW_FAR_DEPTH = 90000.0f;
+// and the cockpit's own, round the driver: the cage, the wheel and the arms shading the dashboard
+const Uint32 SHADOW_COCKPIT_SIZE = 2048;
+const float SHADOW_COCKPIT_HALF = 260.0f, SHADOW_COCKPIT_DEPTH = 3000.0f;
 const glm::vec3 TRACK_CENTRE = glm::vec3( 32768.0f, 0.0f, 32768.0f );
 
 // How far the camera sees: further than the classic (FAR_Z), so that the countryside
@@ -160,6 +163,7 @@ struct ModelParams
 {
 	glm::vec4 state;		// x: damage (0 to 1), y: holes, z: boost, w: seconds
 	glm::vec4 options;		// x: 1 for the cockpit
+	glm::mat4 shadowCockpit;	// the world to the cockpit's shadow map
 };
 
 // How far a car's wheels have turned: worked out from how far it moves, picture by picture
@@ -331,7 +335,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *trackPipeline;			// the same, with asphalt and paint (track.frag)
 	SDL_GPUGraphicsPipeline *shadowPipeline;		// depth only, from the sun
 	SDL_GPUTextureFormat shadowFormat;
-	SDL_GPUTexture *shadowNearMap, *shadowFarMap;
+	SDL_GPUTexture *shadowNearMap, *shadowFarMap, *shadowCockpitMap;
 	SDL_GPUSampler *shadowSampler;
 	SDL_GPUTextureFormat depthFormat;
 	SDL_GPUSampleCount sampleCount;
@@ -381,7 +385,7 @@ struct GpuRenderer : public IRenderer
 
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), shadowPipeline( NULL ), shadowFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
-		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowCockpitMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
@@ -476,6 +480,7 @@ struct GpuRenderer : public IRenderer
 		if (shadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, shadowPipeline );
 		if (shadowNearMap) SDL_ReleaseGPUTexture( device, shadowNearMap );
 		if (shadowFarMap) SDL_ReleaseGPUTexture( device, shadowFarMap );
+		if (shadowCockpitMap) SDL_ReleaseGPUTexture( device, shadowCockpitMap );
 		if (shadowSampler) SDL_ReleaseGPUSampler( device, shadowSampler );
 		if (modelPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelPipeline );
 		if (modelShadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelShadowPipeline );
@@ -678,6 +683,7 @@ struct GpuRenderer : public IRenderer
 	{
 		shadowNearMap = CreateShadowMap( SHADOW_NEAR_SIZE );
 		shadowFarMap = CreateShadowMap( SHADOW_FAR_SIZE );
+		shadowCockpitMap = CreateShadowMap( SHADOW_COCKPIT_SIZE );
 
 		SDL_GPUSamplerCreateInfo samplerInfo;
 		SDL_zero( samplerInfo );
@@ -731,8 +737,8 @@ struct GpuRenderer : public IRenderer
 	bool CreateModelPipelines( void )
 	{
 		SDL_GPUShader *vs = CreateGpuShader( device, "model_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
-		// the two shadow maps and the instruments; the atmosphere and the model's own values
-		SDL_GPUShader *fs = CreateGpuShader( device, "model_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2 );
+		// the two shadow maps, the instruments and the cockpit's shadow map; the atmosphere and the model's own values
+		SDL_GPUShader *fs = CreateGpuShader( device, "model_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 2 );
 		SDL_GPUShader *shadowVs = CreateGpuShader( device, "shadow_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
 		SDL_GPUShader *shadowFs = CreateGpuShader( device, "shadow_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
 		SDL_GPUShader *flameFs = CreateGpuShader( device, "flame_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 2 );
@@ -1135,9 +1141,9 @@ struct GpuRenderer : public IRenderer
 		SolidUniforms u = { viewProjection, model };
 		SDL_BindGPUGraphicsPipeline( pass, modelPipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
-		SDL_GPUTextureSamplerBinding maps[3] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler },
-												 { instruments ? instruments : blankTexture, sampler } };
-		SDL_BindGPUFragmentSamplers( pass, 0, maps, 3 );
+		SDL_GPUTextureSamplerBinding maps[4] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler },
+												 { instruments ? instruments : blankTexture, sampler }, { shadowCockpitMap, shadowSampler } };
+		SDL_BindGPUFragmentSamplers( pass, 0, maps, 4 );
 		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
@@ -1196,7 +1202,8 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// One shadow map: the casters' distance from the sun
-	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count )
+	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count,
+						bool withScenery = true )
 	{
 		SDL_GPUDepthStencilTargetInfo depth;
 		SDL_zero( depth );
@@ -1210,7 +1217,7 @@ struct GpuRenderer : public IRenderer
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, NULL, 0, &depth );
 		for (int i = 0; i < count; i++)
 			DrawMesh( cmd, pass, casters[i].detailed ? modelShadowPipeline : shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
-		if (count && scenery.buffer && !modelViewer)		// (count: there's a track)
+		if (withScenery && count && scenery.buffer && !modelViewer)		// (count: there's a track)
 		{
 			SolidUniforms u = { sun, glm::mat4( 1.0f ) };
 			SDL_BindGPUGraphicsPipeline( pass, modelShadowPipeline );
@@ -1654,17 +1661,15 @@ struct GpuRenderer : public IRenderer
 
 	// The cockpit, from the driver's eye: eye is the eye's place in the world (cockpit_model.h:
 	// +z ahead, +y up, +x right)
-	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
-					  const GameState &state )
+	// Where the cockpit's parts are this picture, for drawing them and for their shadows: the body
+	// first, then the steering wheel and the front wheels and their arms. Call once a picture (the
+	// steering wheel eases towards the steering).
+	int CockpitParts( const GameState &state, const glm::mat4 &eye, Caster *parts )
 	{
 		const PlayerView &p = state.player;
-		ModelParams params;
-		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
-		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
-								  static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
-		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
-		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
-		DrawModel( cmd, pass, cockpitBody, viewProjection, eye, instruments );
+		int count = 0;
+		Caster body = { &cockpitBody, eye, true };
+		parts[count++] = body;
 
 		// The steering wheel, turned with the steering: eased, as hands would turn it, and a
 		// twelfth of a turn at full lock (clockwise, as the driver sees it, to the right)
@@ -1676,8 +1681,8 @@ struct GpuRenderer : public IRenderer
 			float target = static_cast<float>(p.steering) / COCKPIT_FULL_LOCK * COCKPIT_STEERING_TURN;
 			steeringTurn += (target - steeringTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
 			glm::mat4 s = glm::translate( eye, cockpitModel.steeringCentre );
-			s = glm::rotate( s, steeringTurn, cockpitModel.steeringAxis );
-			DrawModel( cmd, pass, cockpitSteering, viewProjection, s, NULL );
+			Caster steering = { &cockpitSteering, glm::rotate( s, steeringTurn, cockpitModel.steeringAxis ), true };
+			parts[count++] = steering;
 		}
 
 		// The front wheels, turning as the classic's pictures do, and pushed up when they're below
@@ -1692,16 +1697,34 @@ struct GpuRenderer : public IRenderer
 			glm::mat4 m = glm::translate( eye, centre + glm::vec3( 0.0f, lift, 0.0f ) );
 			if (w == 0)
 				m = glm::scale( m, glm::vec3( -1.0f, 1.0f, 1.0f ) );
-			DrawModel( cmd, pass, cockpitWheel, viewProjection, glm::rotate( m, angle, glm::vec3( 1.0f, 0.0f, 0.0f ) ), NULL );
+			Caster wheel = { &cockpitWheel, glm::rotate( m, angle, glm::vec3( 1.0f, 0.0f, 0.0f ) ), true };
+			parts[count++] = wheel;
 
 			glm::vec3 pivot = cockpitModel.armPivot[w];
 			float reach = fabsf( centre.x - pivot.x ) - cockpitModel.hubInset;
 			glm::mat4 a = glm::translate( eye, pivot );
 			if (w == 0)
 				a = glm::scale( a, glm::vec3( -1.0f, 1.0f, 1.0f ) );
-			a = glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) );
-			DrawModel( cmd, pass, cockpitArms, viewProjection, a, NULL );
+			Caster arm = { &cockpitArms, glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) ), true };
+			parts[count++] = arm;
 		}
+		return count;
+	}
+
+	// The cockpit's parts (CockpitParts), lit with their own shadows (sunCockpit: the world to their shadow map)
+	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
+					  const GameState &state, const Caster *parts, int count, const glm::mat4 &sunCockpit )
+	{
+		const PlayerView &p = state.player;
+		ModelParams params;
+		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
+		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
+								  static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
+		params.shadowCockpit = sunCockpit;
+		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
+		for (int i = 0; i < count; i++)
+			DrawModel( cmd, pass, *parts[i].mesh, viewProjection, parts[i].model, i == 0 ? instruments : NULL );
 		if (p.boost_on)
 		{
 			ModelParams boost = params;
@@ -1957,6 +1980,17 @@ struct GpuRenderer : public IRenderer
 		DrawShadowMap( cmd, shadowNearMap, sunNear, casters, casterCount );
 		DrawShadowMap( cmd, shadowFarMap, sunFar, casters, casterCount );
 
+		// The cockpit, in front of the camera, and its own shadow map round the driver
+		glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
+		Caster cockpitParts[8];
+		int cockpitCount = 0;
+		glm::mat4 sunCockpit = SunMatrix( camera, SHADOW_COCKPIT_HALF, SHADOW_COCKPIT_DEPTH, SHADOW_COCKPIT_SIZE );
+		if (inCockpit)
+		{
+			cockpitCount = CockpitParts( state, eye, cockpitParts );
+			DrawShadowMap( cmd, shadowCockpitMap, sunCockpit, cockpitParts, cockpitCount, false );
+		}
+
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -2015,8 +2049,9 @@ struct GpuRenderer : public IRenderer
 			SolidUniforms u = { viewProjection, identity };
 			SDL_BindGPUGraphicsPipeline( pass, modelPipeline );
 			SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
-			SDL_GPUTextureSamplerBinding maps[3] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler }, { blankTexture, sampler } };
-			SDL_BindGPUFragmentSamplers( pass, 0, maps, 3 );
+			SDL_GPUTextureSamplerBinding maps[4] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler }, { blankTexture, sampler },
+													 { shadowCockpitMap, shadowSampler } };
+			SDL_BindGPUFragmentSamplers( pass, 0, maps, 4 );
 			DrawSceneryTiles( pass, viewProjection );
 		}
 		if (showOpponent)
@@ -2036,8 +2071,7 @@ struct GpuRenderer : public IRenderer
 		if (inCockpit)
 		{
 			SDL_SetGPUViewport( pass, &cockpitDepths );
-			glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
-			DrawCockpit( cmd, pass, viewProjection, eye, state );
+			DrawCockpit( cmd, pass, viewProjection, eye, state, cockpitParts, cockpitCount, sunCockpit );
 		}
 		DrawSprites( cmd, pass, 0, screenSprites, width, height );
 		DrawText( cmd, pass, draws, textDraws, ON_SCREEN, width, height );
