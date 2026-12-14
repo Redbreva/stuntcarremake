@@ -251,16 +251,36 @@ void main()
 	}
 	else if (pattern == CARBON)
 	{
-		// a 2 by 2 twill: tows going across and along, stepping one each row
-		vec2 w = uv * 18.0;
+		// A 2 by 2 twill of flat tows under a thick clear coat, as real carbon fibre is. The weave
+		// shows because each tow's fibres run one way, and a tow brightens or darkens with how its
+		// fibres lie to the light and the eye, so the checks change as the view moves. (Raised
+		// tows looked like treadplate.)
+		const float WEAVE = 36.0;
+		vec2 w = uv * WEAVE;
 		vec2 cell = floor(w);
 		bool across = mod(cell.x + cell.y, 4.0) < 2.0;
 		vec2 f = fract(w);
-		float tow = across ? f.y : f.x;
-		float shade = 0.85 + 0.3 * sin(tow * PI);
-		float fade = clamp(1.5 - 2.0 * 18.0 * length(fwidth(uv)), 0.0, 1.0);
-		base *= mix(1.0, shade, fade);
-		height = (sin(tow * PI) - 0.5) * 0.05 * fade;
+		float side = across ? f.y : f.x;				// across the tow
+		// the directions of u and v on the surface, in the world
+		vec3 dpx = dFdx(inWorld), dpy = dFdy(inWorld);
+		vec2 dux = dFdx(uv), duy = dFdy(uv);
+		float det = dux.x * duy.y - dux.y * duy.x;
+		vec3 alongU = dpx * duy.y - dpy * dux.y, alongV = dpy * dux.x - dpx * duy.x;
+		vec3 fibre = across ? alongU : alongV;
+		fibre = abs(det) > 1e-14 && dot(fibre, fibre) > 1e-20 ? normalize(fibre - n * dot(fibre, n)) : vec3(0.0);
+		// how the tow scatters: fibres across the eye look light, fibres along it dark, and the
+		// sun gives a streak across the fibres where it would be mirrored
+		vec3 flat_v = v - n * dot(v, n);
+		float facing = dot(flat_v, flat_v) > 1e-6 ? abs(dot(fibre, normalize(flat_v))) : 0.5;
+		vec3 h = normalize(sun.xyz + v);
+		float streak = pow(sqrt(max(0.0, 1.0 - dot(fibre, h) * dot(fibre, h))), 40.0) * max(dot(n, sun.xyz), 0.0);
+		float tone = mix(1.45, 0.6, facing) + streak * 1.5;
+		tone *= 0.88 + 0.12 * sin(side * PI);								// rounded a little across the tow
+		tone *= mix(0.55, 1.0, smoothstep(0.0, 0.06, side) * smoothstep(1.0, 0.94, side));	// the gaps between tows
+		// fade to the average where the weave is finer than a pixel
+		float fade = clamp(1.5 - 2.0 * WEAVE * length(fwidth(uv)), 0.0, 1.0);
+		base *= mix(1.0, tone, fade);
+		rough = 0.35;
 		coat = 1.0;
 	}
 	else if (pattern == PADDING)
