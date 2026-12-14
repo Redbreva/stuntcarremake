@@ -28,6 +28,11 @@
 #include "render/camera.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
+#include "Atlas.h"
+#include "Car.h"				// the cockpit's layout (COCKPIT_*)
+#include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
+
+extern WCHAR *opponentNames[];	// Opponent_Behaviour.cpp
 
 namespace {
 
@@ -239,7 +244,39 @@ void PixelsToClip( float m[16], int width, int height )
 	m[15] = 1.0f;
 }
 
-// A UTF-8 copy of a short wide string (the frame stats lines are plain ASCII)
+// The cockpit and dashboard's vertices: pixels, atlas position (u below 0: a plain colour), colour
+struct SpriteVertex
+{
+	float x, y, u, v;
+	float r, g, b, a;
+};
+const Uint32 MAX_SPRITE_VERTICES = 600;
+
+// Text colours
+enum { YELLOW, BLACK, WHITE, NUM_TEXT_COLOURS };
+const float TEXT_COLOURS[NUM_TEXT_COLOURS][4] = { { 1, 1, 0, 1 }, { 0, 0, 0, 1 }, { 1, 1, 1, 1 } };
+
+// One font, and the text lines drawn in it this picture
+const int MAX_FONT_LINES = 16;
+struct FontLines
+{
+	TTF_Font *font;
+	int size;
+	TTF_Text *lines[MAX_FONT_LINES];
+	int used;
+};
+
+// A line of text to draw: top left in pixels
+struct TextItem
+{
+	TTF_Text *text;
+	float x, y;
+	int colour;
+};
+const int MAX_TEXT_ITEMS = 40;
+const long NO_OPPONENT_ID = -1;		// NO_OPPONENT (Opponent_Behaviour.h)
+
+// A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
 {
 	size_t i = 0;
@@ -274,9 +311,15 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUTransferBuffer *transfer;
 	Uint32 vertexCapacity, indexCapacity;	// in vertices and indices
 	TTF_TextEngine *textEngine;
-	TTF_Font *font;
-	int fontSize;
-	TTF_Text *statsLines[2];
+	FontLines statsFont, smallFont, largeFont;	// the frame stats'; the game's two (StuntCarRacer.cpp, CreateFonts)
+	TextItem textItems[MAX_TEXT_ITEMS];
+	int textItemCount;
+	SDL_GPUGraphicsPipeline *spritePipeline;
+	SDL_GPUTexture *atlasTexture;			// Bitmap/atlas.png: the cockpit
+	SDL_GPUBuffer *spriteBuffer;
+	SDL_GPUTransferBuffer *spriteTransfer;
+	SpriteVertex sprites[MAX_SPRITE_VERTICES];
+	Uint32 spriteCount;
 	int width, height;
 	int swapInterval;						// the one the swapchain has
 
@@ -286,9 +329,12 @@ struct GpuRenderer : public IRenderer
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
-		textEngine( NULL ), font( NULL ), fontSize( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
+		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), atlasTexture( NULL ), spriteBuffer( NULL ),
+		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
 	{
-		statsLines[0] = statsLines[1] = NULL;
+		FontLines noFont;
+		SDL_zero( noFont );
+		statsFont = smallFont = largeFont = noFont;
 		Mesh none = { NULL, 0 };
 		sky = ground = track = car = none;
 	}
@@ -320,6 +366,11 @@ struct GpuRenderer : public IRenderer
 		}
 		textEngine = TTF_CreateGPUTextEngine( device );
 		CreateStaticMeshes();
+		if (!CreateCockpit())
+		{
+			printf( "The hi-res renderer can't make the cockpit: %s\n", SDL_GetError() );
+			exit( 1 );
+		}
 		SDL_GetWindowSizeInPixels( window, &width, &height );
 		return textEngine != NULL;
 	}
@@ -329,9 +380,13 @@ struct GpuRenderer : public IRenderer
 		if (!device)
 			return;
 		SDL_WaitForGPUIdle( device );
-		for (int i = 0; i < 2; i++)
-			if (statsLines[i]) TTF_DestroyText( statsLines[i] );
-		if (font) TTF_CloseFont( font );
+		CloseFont( statsFont );
+		CloseFont( smallFont );
+		CloseFont( largeFont );
+		if (spritePipeline) SDL_ReleaseGPUGraphicsPipeline( device, spritePipeline );
+		if (atlasTexture) SDL_ReleaseGPUTexture( device, atlasTexture );
+		if (spriteBuffer) SDL_ReleaseGPUBuffer( device, spriteBuffer );
+		if (spriteTransfer) SDL_ReleaseGPUTransferBuffer( device, spriteTransfer );
 		if (textEngine) TTF_DestroyGPUTextEngine( textEngine );
 		if (transfer) SDL_ReleaseGPUTransferBuffer( device, transfer );
 		if (vertexBuffer) SDL_ReleaseGPUBuffer( device, vertexBuffer );
@@ -859,21 +914,44 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// The font at the size the classic text has for this window (15 points at 800 by 480)
-	void UpdateFont( void )
+	void CloseFont( FontLines &f )
 	{
-		int size = height * 15 / 480;
-		if (size < 6) size = 6;
-		if (font && size == fontSize)
+		for (int i = 0; i < MAX_FONT_LINES; i++)
+			if (f.lines[i]) { TTF_DestroyText( f.lines[i] ); f.lines[i] = NULL; }
+		if (f.font)
+			TTF_CloseFont( f.font );
+		f.font = NULL;
+		f.size = 0;
+	}
+
+	void SetFontSize( FontLines &f, int size )
+	{
+		if (size < 1) size = 1;
+		if (f.font && size == f.size)
 			return;
-		for (int i = 0; i < 2; i++)
-			if (statsLines[i]) { TTF_DestroyText( statsLines[i] ); statsLines[i] = NULL; }
-		if (font)
-			TTF_CloseFont( font );
-		font = TTF_OpenFont( "DejaVuSans-Bold.ttf", static_cast<float>(size) );
-		fontSize = size;
-		if (font)
-			for (int i = 0; i < 2; i++)
-				statsLines[i] = TTF_CreateText( textEngine, font, "", 0 );
+		CloseFont( f );
+		f.font = TTF_OpenFont( "DejaVuSans-Bold.ttf", static_cast<float>(size) );
+		f.size = size;
+	}
+
+	// A line of text in a font, top left at x, y
+	void AddText( FontLines &f, float x, float y, int colour, const char *format, ... )
+	{
+		if (!f.font || f.used >= MAX_FONT_LINES || textItemCount >= MAX_TEXT_ITEMS)
+			return;
+		char text[256];
+		va_list args;
+		va_start( args, format );
+		vsnprintf( text, sizeof(text), format, args );
+		va_end( args );
+		if (!f.lines[f.used])
+			f.lines[f.used] = TTF_CreateText( textEngine, f.font, "", 0 );
+		TTF_Text *line = f.lines[f.used++];
+		if (!line)
+			return;
+		TTF_SetTextString( line, text, 0 );
+		TextItem item = { line, x, y, colour };
+		textItems[textItemCount++] = item;
 	}
 
 	// Room in the GPU buffers for this many vertices and indices
@@ -909,18 +987,20 @@ struct GpuRenderer : public IRenderer
 	// One piece of text to draw: where its vertices and indices start in the buffers
 	struct TextDraw
 	{
+		int colour;
 		SDL_GPUTexture *atlas;
 		Uint32 firstIndex, indices;
 		Sint32 vertexOffset;
 	};
 
 	// Put the text lines' vertices into the GPU buffers, for DrawText. Returns how many draws.
-	int UploadText( SDL_GPUCommandBuffer *cmd, TTF_Text **lines, const float (*origins)[2], int count,
-					TextDraw *draws, int maxDraws )
+	int UploadText( SDL_GPUCommandBuffer *cmd, TextDraw *draws, int maxDraws )
 	{
+		const TextItem *items = textItems;
+		int count = textItemCount;
 		Uint32 vertices = 0, indices = 0;
 		for (int i = 0; i < count; i++)
-			for (TTF_GPUAtlasDrawSequence *s = lines[i] ? TTF_GetGPUTextDrawData( lines[i] ) : NULL; s; s = s->next)
+			for (TTF_GPUAtlasDrawSequence *s = TTF_GetGPUTextDrawData( items[i].text ); s; s = s->next)
 				vertices += s->num_vertices, indices += s->num_indices;
 		if (!vertices || !Reserve( vertices, indices ))
 			return 0;
@@ -931,18 +1011,19 @@ struct GpuRenderer : public IRenderer
 		Uint32 vertexAt = 0, indexAt = 0;
 		int n = 0;
 		for (int i = 0; i < count; i++)
-			for (TTF_GPUAtlasDrawSequence *s = lines[i] ? TTF_GetGPUTextDrawData( lines[i] ) : NULL; s && n < maxDraws; s = s->next)
+			for (TTF_GPUAtlasDrawSequence *s = TTF_GetGPUTextDrawData( items[i].text ); s && n < maxDraws; s = s->next)
 			{
 				for (int k = 0; k < s->num_vertices; k++)
 				{
 					// SDL_ttf's y goes up from the top of the text
-					v[vertexAt + k].x = origins[i][0] + s->xy[k].x;
-					v[vertexAt + k].y = origins[i][1] - s->xy[k].y;
+					v[vertexAt + k].x = items[i].x + s->xy[k].x;
+					v[vertexAt + k].y = items[i].y - s->xy[k].y;
 					v[vertexAt + k].u = s->uv[k].x;
 					v[vertexAt + k].v = s->uv[k].y;
 				}
 				for (int k = 0; k < s->num_indices; k++)
 					ix[indexAt + k] = static_cast<Uint32>(s->indices[k]);
+				draws[n].colour = items[i].colour;
 				draws[n].atlas = s->atlas_texture;
 				draws[n].firstIndex = indexAt;
 				draws[n].indices = s->num_indices;
@@ -970,8 +1051,7 @@ struct GpuRenderer : public IRenderer
 		return n;
 	}
 
-	void DrawText( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const TextDraw *draws, int count,
-				   const float colour[4] )
+	void DrawText( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const TextDraw *draws, int count )
 	{
 		if (!count)
 			return;
@@ -979,23 +1059,375 @@ struct GpuRenderer : public IRenderer
 		PixelsToClip( m, width, height );
 		SDL_BindGPUGraphicsPipeline( pass, textPipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, m, sizeof(m) );
-		SDL_PushGPUFragmentUniformData( cmd, 0, colour, 4 * sizeof(float) );
 		SDL_GPUBufferBinding vb = { vertexBuffer, 0 };
 		SDL_GPUBufferBinding ib = { indexBuffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &vb, 1 );
 		SDL_BindGPUIndexBuffer( pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT );
+		int colour = -1;
 		for (int i = 0; i < count; i++)
 		{
+			if (draws[i].colour != colour)
+			{
+				colour = draws[i].colour;
+				SDL_PushGPUFragmentUniformData( cmd, 0, TEXT_COLOURS[colour], 4 * sizeof(float) );
+			}
 			SDL_GPUTextureSamplerBinding binding = { draws[i].atlas, sampler };
 			SDL_BindGPUFragmentSamplers( pass, 0, &binding, 1 );
 			SDL_DrawGPUIndexedPrimitives( pass, draws[i].indices, 1, draws[i].firstIndex, draws[i].vertexOffset, 0 );
 		}
 	}
 
+	// The cockpit: the atlas, and the pipeline that draws its pieces
+	bool CreateCockpit( void )
+	{
+		InitAtlasCoord();
+		int w = 0, h = 0, n = 0;
+		unsigned char *pixels = stbi_load( "Bitmap/atlas.png", &w, &h, &n, 4 );
+		if (!pixels)
+			return false;
+		SDL_GPUTextureCreateInfo info;
+		SDL_zero( info );
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = w;
+		info.height = h;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		atlasTexture = SDL_CreateGPUTexture( device, &info );
+		SDL_GPUTransferBufferCreateInfo transferInfo;
+		SDL_zero( transferInfo );
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = static_cast<Uint32>(w * h * 4);
+		SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+		if (atlasTexture && upload)
+		{
+			memcpy( SDL_MapGPUTransferBuffer( device, upload, false ), pixels, transferInfo.size );
+			SDL_UnmapGPUTransferBuffer( device, upload );
+			SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+			SDL_GPUTextureTransferInfo from;
+			SDL_zero( from );
+			from.transfer_buffer = upload;
+			from.pixels_per_row = w;
+			from.rows_per_layer = h;
+			SDL_GPUTextureRegion to;
+			SDL_zero( to );
+			to.texture = atlasTexture;
+			to.w = w;
+			to.h = h;
+			to.d = 1;
+			SDL_UploadToGPUTexture( copy, &from, &to, false );
+			SDL_EndGPUCopyPass( copy );
+			SDL_SubmitGPUCommandBuffer( cmd );
+		}
+		if (upload)
+			SDL_ReleaseGPUTransferBuffer( device, upload );
+		stbi_image_free( pixels );
+
+		SDL_GPUBufferCreateInfo bufferInfo;
+		SDL_zero( bufferInfo );
+		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+		bufferInfo.size = MAX_SPRITE_VERTICES * sizeof(SpriteVertex);
+		spriteBuffer = SDL_CreateGPUBuffer( device, &bufferInfo );
+		transferInfo.size = bufferInfo.size;
+		spriteTransfer = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+
+		SDL_GPUShader *vs = CreateGpuShader( device, "sprite_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		SDL_GPUShader *fs = CreateGpuShader( device, "sprite_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0 );
+		if (vs && fs)
+		{
+			SDL_GPUVertexBufferDescription buffer;
+			SDL_zero( buffer );
+			buffer.pitch = sizeof(SpriteVertex);
+			buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+			SDL_GPUVertexAttribute attributes[3];
+			SDL_zero( attributes );
+			attributes[0].location = 0;
+			attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+			attributes[1].location = 1;
+			attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+			attributes[1].offset = 2 * sizeof(float);
+			attributes[2].location = 2;
+			attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+			attributes[2].offset = 4 * sizeof(float);
+
+			SDL_GPUColorTargetDescription target;
+			SDL_zero( target );
+			target.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+			target.blend_state.enable_blend = true;
+			target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+			target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+			target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+			target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+			SDL_GPUGraphicsPipelineCreateInfo pipelineInfo;
+			SDL_zero( pipelineInfo );
+			pipelineInfo.vertex_shader = vs;
+			pipelineInfo.fragment_shader = fs;
+			pipelineInfo.vertex_input_state.vertex_buffer_descriptions = &buffer;
+			pipelineInfo.vertex_input_state.num_vertex_buffers = 1;
+			pipelineInfo.vertex_input_state.vertex_attributes = attributes;
+			pipelineInfo.vertex_input_state.num_vertex_attributes = 3;
+			pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			pipelineInfo.target_info.color_target_descriptions = &target;
+			pipelineInfo.target_info.num_color_targets = 1;
+			pipelineInfo.target_info.has_depth_stencil_target = true;
+			pipelineInfo.target_info.depth_stencil_format = depthFormat;
+			pipelineInfo.multisample_state.sample_count = sampleCount;
+			spritePipeline = SDL_CreateGPUGraphicsPipeline( device, &pipelineInfo );
+		}
+		if (vs) SDL_ReleaseGPUShader( device, vs );
+		if (fs) SDL_ReleaseGPUShader( device, fs );
+		return atlasTexture && spriteBuffer && spriteTransfer && spritePipeline;
+	}
+
+	// A rectangle of the atlas, as Car.cpp's AddQuad: mirrored if revX, only the first part (w) of its width
+	void AddSprite( float x1, float y1, float x2, float y2, int idx, int revX, float w )
+	{
+		float u1 = revX ? atlas_tx2[idx] : atlas_tx1[idx], v1 = atlas_ty1[idx];
+		float u2 = revX ? atlas_tx1[idx] : atlas_tx2[idx], v2 = atlas_ty2[idx];
+		if (w != 1.0f)
+			u2 = u1 + (u2 - u1) * w;
+#ifdef linux
+		// Atlas.cpp counts v up from the bottom there, for OpenGL; GPU textures count down from the top
+		v1 = 1.0f - v1;
+		v2 = 1.0f - v2;
+#endif
+		AddRectangle( x1, y1, x2, y2, u1, v1, u2, v2, 0xffffff );
+	}
+
+	void AddRectangle( float x1, float y1, float x2, float y2, float u1, float v1, float u2, float v2, unsigned rgb )
+	{
+		if (spriteCount + 6 > MAX_SPRITE_VERTICES)
+			return;
+		float r = ((rgb >> 16) & 0xff) / 255.0f, g = ((rgb >> 8) & 0xff) / 255.0f, b = (rgb & 0xff) / 255.0f;
+		SpriteVertex c[4] = { { x1, y1, u1, v1, r, g, b, 1 }, { x2, y1, u2, v1, r, g, b, 1 },
+							  { x2, y2, u2, v2, r, g, b, 1 }, { x1, y2, u1, v2, r, g, b, 1 } };
+		const int order[6] = { 0, 1, 2, 0, 2, 3 };
+		for (int k = 0; k < 6; k++)
+			sprites[spriteCount++] = c[order[k]];
+	}
+
+	// The cockpit, as the classic draws it (Car.cpp, DrawCockpit), from the game state
+	void AddCockpit( const GameState &state, bool wide )
+	{
+		const PlayerView &p = state.player;
+		bool league = state.race.super_league;
+		float scaleX = width / (wide ? static_cast<float>(BASE_WIDTH_WIDESCREEN) : static_cast<float>(BASE_WIDTH_STANDARD));
+		float scaleY = height / static_cast<float>(BASE_HEIGHT);
+		float Wide = wide ? COCKPIT_WIDESCREEN_OFFSET : 0.0f;
+
+		// The front wheels: turning, and moving up and down with the road
+		float below = static_cast<float>(p.front_left_below_road >> 6);
+		float X1 = (Wide + COCKPIT_WHEEL_LEFT_OFFSET) * 2 * scaleX, X2 = ((Wide + COCKPIT_WHEEL_LEFT_OFFSET) * 2 + 2 * COCKPIT_WHEEL_WIDTH) * scaleX;
+		float Y1 = (480.0f - COCKPIT_WHEEL_HEIGHT * 2.4f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
+		float Y2 = (480.0f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
+		AddSprite( X1, Y1, X2, Y2, eWheel0 + (p.left_wheel_angle >> 16) % 6, 0, 1 );
+		below = static_cast<float>(p.front_right_below_road >> 6);
+		X1 = (Wide * 2.f + 640.f - COCKPIT_WHEEL_LEFT_OFFSET * 2.f - COCKPIT_WHEEL_WIDTH * 2) * scaleX;
+		X2 = (Wide * 2.f + 640.f - COCKPIT_WHEEL_LEFT_OFFSET * 2.f) * scaleX;
+		Y1 = (480.0f - COCKPIT_WHEEL_HEIGHT * 2.4f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
+		Y2 = (480.0f - COCKPIT_WHEEL_BOTTOM_GAP * 2.4f) * scaleY - below * scaleY;
+		AddSprite( X1, Y1, X2, Y2, eWheel0 + (p.right_wheel_angle >> 16) % 6, 1, 1 );
+
+		// The engine, and its flames while the boost is on: a frame every two game ticks (50 a second)
+		int engineFrame = eEngine;
+		if (p.boost_on)
+		{
+			const int engineframes[8] = { 0, 0, 0, 1, 2, 2, 2, 1 };
+			long frame = static_cast<long>(DXUTGetTime() * 50.0) % 16;
+			engineFrame = eEngineFlames0 + engineframes[frame >> 1];
+		}
+		if (wide)
+		{
+			AddSprite( 0.0f, COCKPIT_WLEFT_Y_OFFSET * 2.4f * scaleY, COCKPIT_WLEFT_X_OFFSET * 2.f * scaleX, 480.0f * scaleY,
+					   league ? eCockpitWL2 : eCockpitWL, 0, 1 );
+			AddSprite( (800.f - COCKPIT_WRIGHT_X_OFFSET) * scaleX, COCKPIT_WRIGHT_Y_OFFSET * 2.4f * scaleY, 800.f * scaleX, 480.0f * scaleY,
+					   league ? eCockpitWR2 : eCockpitWR, 0, 1 );
+		}
+		AddSprite( (Wide + COCKPIT_ENGINE_X_OFFSET) * 2.0f * scaleX, COCKPIT_ENGINE_Y_OFFSET * 2.4f * scaleY,
+				   (Wide + COCKPIT_ENGINE_X_OFFSET + COCKPIT_ENGINE_WIDTH) * 2.0f * scaleX, (COCKPIT_ENGINE_Y_OFFSET + COCKPIT_ENGINE_HEIGHT) * 2.4f * scaleY,
+				   engineFrame, 0, 1 );
+		AddSprite( (Wide + COCKPIT_TOP_X_OFFSET) * 2.f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET + COCKPIT_TOP_WIDTH) * 2.f * scaleX,
+				   COCKPIT_TOP_HEIGHT * 2.4f * scaleY, league ? eCockpitTop2 : eCockpitTop, 0, 1 );
+		AddSprite( Wide * 2.f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET) * 2.f * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY,
+				   league ? eCockpitLeft2 : eCockpitLeft, 0, 1 );
+		AddSprite( (Wide + COCKPIT_RIGHT_X_OFFSET) * 2.f * scaleX, 0.0f, (640.0f + Wide * 2.f) * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY,
+				   league ? eCockpitRight2 : eCockpitRight, 0, 1 );
+		AddSprite( Wide * 2 * scaleX, COCKPIT_SIDE_HEIGHT * 2.4f * scaleY, (640.0f + Wide * 2.f) * scaleX, 480.0f * scaleY,
+				   league ? eCockpitBottom2 : eCockpitBottom, 0, 1 );
+
+		// Damage: the crack along the top, and the holes
+		if (p.damage)
+		{
+			float damage = static_cast<float>(p.damage);
+			if (damage > COCKPIT_TOP_WIDTH) damage = COCKPIT_TOP_WIDTH;
+			AddSprite( (Wide + COCKPIT_TOP_X_OFFSET) * 2.0f * scaleX, 0.0f, (Wide + COCKPIT_TOP_X_OFFSET + damage) * 2.0f * scaleX,
+					   COCKPIT_DAMAGE_HEIGHT * 2.4f * scaleY, league ? eCracking2 : eCracking, 0, damage / COCKPIT_TOP_WIDTH );
+		}
+		for (long i = 0; i < p.holes; i++)
+		{
+			float holeX1 = (Wide + COCKPIT_HOLE_X_OFFSET + COCKPIT_HOLE_SPACING * i) * 2 * scaleX, holeX2 = holeX1 + COCKPIT_HOLE_WIDTH * 2.0f * scaleX;
+			AddSprite( holeX1, 0.0f, holeX2, COCKPIT_DAMAGE_HEIGHT * 2.4f * scaleY, league ? eHole2 : eHole, 0, 1 );
+		}
+
+		// The speed bar: yellow, then orange from the top of the scale on
+		long speed = p.speed;
+		float filled = ((speed > COCKPIT_SPEEDBAR_MAX) ? (speed - COCKPIT_SPEEDBAR_MAX) : speed) / static_cast<float>(COCKPIT_SPEEDBAR_MAX) * COCKPIT_SPEEDBAR_WIDTH;
+		float speedX1 = (Wide * 2.f + COCKPIT_SPEEDBAR_X_OFFSET) * scaleX, speedX2 = (Wide * 2.f + COCKPIT_SPEEDBAR_X_OFFSET + filled) * scaleX;
+		float speedY1 = (480.0f - COCKPIT_SPEEDBAR_Y_OFFSET) * scaleY, speedY2 = (480.0f - COCKPIT_SPEEDBAR_Y_OFFSET + COCKPIT_SPEEDBAR_HEIGHT) * scaleY;
+		AddRectangle( speedX1, speedY1, speedX2, speedY2, -1, 0, -1, 0, (speed > COCKPIT_SPEEDBAR_MAX) ? 0xffcc00 : 0xffff00 );
+	}
+
+	// The text, as the classic shows it (StuntCarRacer.cpp: RenderText, HandleTrackMenu,
+	// HandleTrackPreview; the Linux positions, for DejaVu Sans), and the cockpit
+	void BuildOverlay( const GameState &state )
+	{
+		textItemCount = 0;
+		spriteCount = 0;
+		statsFont.used = smallFont.used = largeFont.used = 0;
+
+		bool wide = width * 2 >= height * 3;		// widescreen (800 x 480) rather than 640 x 480
+		float textScale = width / (wide ? static_cast<float>(BASE_WIDTH_WIDESCREEN) : static_cast<float>(BASE_WIDTH_STANDARD));
+		float H = static_cast<float>(height);
+		SetFontSize( statsFont, height * 15 / 480 );
+		SetFontSize( smallFont, static_cast<int>(15 * textScale) );
+		SetFontSize( largeFont, static_cast<int>(25 * textScale) );
+		float line = static_cast<float>(static_cast<int>(15 * textScale));		// the text helper's line spacing
+		char name[100];
+
+		// The frame stats (F5, --fps), as PlatformSwap draws them for OpenGL
+		if (FrameStatsOn())
+		{
+			char text[200];
+			float x = 12.0f * height / 480;
+			Narrow( FrameStatsRates(), text, sizeof(text) );
+			AddText( statsFont, x, 0.0f, YELLOW, "%s", text );
+			Narrow( FrameStatsDisplay(), text, sizeof(text) );
+			AddText( statsFont, x, static_cast<float>(statsFont.size), YELLOW, "%s", text );
+		}
+
+		float x = static_cast<float>(static_cast<int>((2 + (wide ? 10 : 0)) * textScale));
+		Narrow( state.race.track == NO_TRACK ? L"None" : GetTrackName( state.race.track ), name, sizeof(name) );
+		switch (state.race.mode)
+		{
+			case 0:		// TRACK_MENU
+			{
+				float y = static_cast<float>(static_cast<int>(15 * 8 * textScale));
+				AddText( smallFont, x, y, YELLOW, "Choose track :-" );
+				for (long i = 0; i < NUM_TRACKS; i++)
+				{
+					char track[100];
+					Narrow( GetTrackName( i ), track, sizeof(track) );
+					AddText( smallFont, x, y + line * (i + 1), YELLOW, "'%ld' -  %s", i + 1, track );
+				}
+				y = static_cast<float>(static_cast<int>(H - 15 * 8 * textScale));
+				AddText( smallFont, x, y, YELLOW, "Current track - %s.  Press 'S' to select, Escape to quit", name );
+				AddText( smallFont, x, y + line, YELLOW, "'L' to switch Super League On/Off" );
+				break;
+			}
+			case 1:		// TRACK_PREVIEW
+			{
+				float y = static_cast<float>(static_cast<int>(H - 15 * 9 * textScale));
+				AddText( smallFont, x, y, YELLOW, "Selected track - %s.  Press 'S' to start game", name );
+				AddText( smallFont, x, y + line, YELLOW, "'M' for track menu, Escape to quit" );
+				AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F4 to change scenery, F9 / F10 to adjust frame rate)" );
+				y = static_cast<float>(static_cast<int>(H - 15 * 6 * textScale));
+				AddText( smallFont, x, y, YELLOW, "Keyboard controls during game :-" );
+				AddText( smallFont, x, y + line, YELLOW, "  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
+				AddText( smallFont, x, y + 2 * line, YELLOW, "  R = Point car in opposite direction, P = Pause, O = Unpause" );
+				AddText( smallFont, x, y + 3 * line, YELLOW, "  M = Back to track menu, Escape = Quit" );
+				break;
+			}
+			default:	// GAME_IN_PROGRESS, GAME_OVER
+			{
+				if (!state.camera.outside)
+					AddCockpit( state, wide );
+				float centre = static_cast<float>(static_cast<int>((250 + (wide ? 80 : 0)) * textScale));
+				double now = DXUTGetTime();
+
+				// The opponent's name for four seconds at the start
+				if ((now - state.race.start_time) < 4.0 && state.opponent.id != NO_OPPONENT_ID)
+				{
+					Narrow( opponentNames[state.opponent.id], name, sizeof(name) );
+					AddText( smallFont, centre, static_cast<float>(static_cast<int>(H - 15 * 20 * textScale)), YELLOW, "Opponent: %s", name );
+				}
+
+				// The dashboard: lap, boost, and how far the opponent is ahead or behind
+				float scaleY = H / BASE_HEIGHT;
+				char lap[24] = "  ";
+				if (state.player.lap > 0)
+					snprintf( lap, sizeof(lap), "%ld", state.player.lap );
+				long distance = state.opponent.distance;
+				AddText( smallFont, static_cast<float>(static_cast<int>((75 + (wide ? 80 : 0)) * textScale)),
+						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 52.0f) * scaleY)), BLACK, "L%s        B%02ld", lap, state.player.boost_left );
+				AddText( smallFont, static_cast<float>(static_cast<int>(((distance >= 0 ? 69 : 76) + (wide ? 80 : 0)) * textScale)),
+						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 29.0f) * scaleY)), BLACK, "         %+05ld", distance );
+
+				// The end of the race: won or lost, flashing, for six seconds, then GAME OVER
+				if (state.race.finished)
+				{
+					double endTime = state.race.end_time;
+					bool gameOver = (state.race.mode == 3);
+					if (endTime == 0.0)
+						endTime = now;
+					if ((now - endTime) > 6.0)
+						gameOver = true;
+					double since = now - endTime;
+					if (gameOver)
+					{
+						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 13 * textScale)), WHITE, "GAME OVER" );
+						AddText( largeFont, static_cast<float>(static_cast<int>((132 + (wide ? 80 : 0)) * textScale)),
+								 static_cast<float>(static_cast<int>(H - 25 * 11 * textScale)), WHITE, "Press 'M' for track menu" );
+					}
+					else
+					{
+						int colour = (since - static_cast<long>(since)) < 0.5 ? WHITE : BLACK;
+						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 12 * textScale)), colour,
+								 state.race.won ? "RACE WON" : "RACE LOST" );
+					}
+				}
+				break;
+			}
+		}
+	}
+
+	void UploadSprites( SDL_GPUCommandBuffer *cmd )
+	{
+		if (!spriteCount)
+			return;
+		Uint32 size = spriteCount * sizeof(SpriteVertex);
+		memcpy( SDL_MapGPUTransferBuffer( device, spriteTransfer, true ), sprites, size );
+		SDL_UnmapGPUTransferBuffer( device, spriteTransfer );
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+		SDL_GPUTransferBufferLocation from = { spriteTransfer, 0 };
+		SDL_GPUBufferRegion to = { spriteBuffer, 0, size };
+		SDL_UploadToGPUBuffer( copy, &from, &to, true );
+		SDL_EndGPUCopyPass( copy );
+	}
+
+	void DrawSprites( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass )
+	{
+		if (!spriteCount)
+			return;
+		float m[16];
+		PixelsToClip( m, width, height );
+		SDL_BindGPUGraphicsPipeline( pass, spritePipeline );
+		SDL_PushGPUVertexUniformData( cmd, 0, m, sizeof(m) );
+		SDL_GPUTextureSamplerBinding binding = { atlasTexture, sampler };
+		SDL_BindGPUFragmentSamplers( pass, 0, &binding, 1 );
+		SDL_GPUBufferBinding vb = { spriteBuffer, 0 };
+		SDL_BindGPUVertexBuffers( pass, 0, &vb, 1 );
+		SDL_DrawGPUPrimitives( pass, spriteCount, 1, 0, 0 );
+	}
+
 	void DrawFrame( const GameState &state, double fraction )
 	{
 		ApplySwapInterval();
-		UpdateFont();
 		UpdateTrack( state );
 		UpdateCar( state.race.super_league );
 
@@ -1013,20 +1445,11 @@ struct GpuRenderer : public IRenderer
 		height = static_cast<int>(h);
 		UpdateTargets( w, h );
 
-		// The frame stats (F5, --fps), as PlatformSwap draws them for OpenGL
-		TextDraw draws[16];
-		int textDraws = 0;
-		if (FrameStatsOn() && statsLines[0])
-		{
-			char text[200];
-			Narrow( FrameStatsRates(), text, sizeof(text) );
-			TTF_SetTextString( statsLines[0], text, 0 );
-			Narrow( FrameStatsDisplay(), text, sizeof(text) );
-			TTF_SetTextString( statsLines[1], text, 0 );
-			float x = 12.0f * height / 480;
-			float origins[2][2] = { { x, 0.0f }, { x, static_cast<float>(fontSize) } };
-			textDraws = UploadText( cmd, statsLines, origins, 2, draws, 16 );
-		}
+		// The cockpit, dashboard and text: built, then copied to the GPU before the picture is drawn
+		BuildOverlay( state );
+		TextDraw draws[64];
+		int textDraws = UploadText( cmd, draws, 64 );
+		UploadSprites( cmd );
 
 		ScenePoses poses = PosesFor( state, fraction );
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
@@ -1118,8 +1541,8 @@ struct GpuRenderer : public IRenderer
 		if (poses.racing && state.camera.outside)
 			DrawMesh( cmd, pass, solidPipeline, car, viewProjection, playerModel, true );
 
-		const float yellow[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
-		DrawText( cmd, pass, draws, textDraws, yellow );
+		DrawSprites( cmd, pass );
+		DrawText( cmd, pass, draws, textDraws );
 		SDL_EndGPURenderPass( pass );
 		SDL_SubmitGPUCommandBuffer( cmd );
 	}
