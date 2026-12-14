@@ -2612,6 +2612,7 @@ int main(int argc, const char** argv)
 	int customHeight = 0;
 	float customScale = 0.0f;
 	bool headless = false;
+	int display = 0;
 	const char *rendererName = "classic";
 	const char *audioName = NULL;
 
@@ -2661,6 +2662,8 @@ int main(int argc, const char** argv)
 #endif
 		else if(!strcmp(argv[i], "--fps"))
 			bShowStats = TRUE;
+		else if(!strcmp(argv[i], "--display") && i+1 < argc)
+			display = atoi(argv[++i]);
 		else if(!strncmp(argv[i], "--renderer=", 11))
 			rendererName = argv[i] + 11;
 		else if(!strncmp(argv[i], "--audio=", 8))
@@ -2696,6 +2699,7 @@ int main(int argc, const char** argv)
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
+		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
 		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
@@ -2725,7 +2729,7 @@ int main(int argc, const char** argv)
 		if (!audioName) audioName = "silent";	// no sound
 	}
 #endif
-	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless };
+	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display };
 	int screenW, screenH;
 	PlatformCreateWindow( maintitle, windowOptions, &screenW, &screenH );
 	// Choose the logical layout from the window aspect ratio. The Windows build

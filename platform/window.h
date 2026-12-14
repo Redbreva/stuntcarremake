@@ -11,6 +11,7 @@ struct WindowOptions
 	int width, height;	// -w, -h: 0 if not given
 	float scale;		// -s: 0 if not given
 	bool hidden;		// --headless
+	int display;		// --display: the screen to open on, 1 for the first; 0 if not given
 };
 
 extern int GL_MSAA;		// set when the window has multisampling
