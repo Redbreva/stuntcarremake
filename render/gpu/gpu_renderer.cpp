@@ -21,13 +21,61 @@
 #else
 #include <SDL3_ttf/SDL_ttf.h>
 #endif
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include "render/IRenderer.h"
+#include "render/camera.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
 
 namespace {
 
-const float SKY[4] = { 0.45f, 0.65f, 0.95f, 1.0f };
+// Colours, as 0xRRGGBB
+const unsigned SKY_TOP = 0x3f6fc0, SKY_HORIZON = 0xa9c9ef;
+const unsigned GROUND = 0x3c8c3c;
+const unsigned ROAD_A = 0x707070, ROAD_B = 0x8a8a8a, START_LINE = 0xffffff, TRACK_SIDE = 0x6b4a2b;
+const unsigned PLAYER_CAR = 0xe02020, OPPONENT_CAR = 0x2050e0;
+
+struct SolidVertex
+{
+	float x, y, z;
+	float r, g, b, a;
+};
+
+SolidVertex MakeVertex( float x, float y, float z, unsigned rgb, float shade = 1.0f )
+{
+	SolidVertex v = { x, y, z, shade * ((rgb >> 16) & 0xff) / 255.0f, shade * ((rgb >> 8) & 0xff) / 255.0f,
+					  shade * (rgb & 0xff) / 255.0f, 1.0f };
+	return v;
+}
+
+// Two triangles for the quad a b c d
+void AddQuad( SolidVertex *&out, const SolidVertex &a, const SolidVertex &b, const SolidVertex &c, const SolidVertex &d )
+{
+	*out++ = a; *out++ = b; *out++ = c;
+	*out++ = a; *out++ = c; *out++ = d;
+}
+
+// The classic projection (as in render/hires_renderer.cpp: D3DXMatrixPerspectiveFovLH as dx_linux
+// builds it), but with depth from 0 to 1, as SDL's GPU API has it, and reversed: 1 at the near
+// plane, 0 at the far one. With a floating point depth buffer that keeps far things apart, where
+// the classic depth range made the ground and the track flicker.
+glm::mat4 Projection( float fov, float aspect, float zn, float zf )
+{
+	float fh = tanf( fov / 2 ) * zn, fw = fh * aspect;
+	glm::mat4 reverse( 1.0f );
+	reverse[2][2] = -1.0f;
+	reverse[3][2] = 1.0f;		// z' = w - z
+	return reverse * glm::scale( glm::mat4( 1.0f ), glm::vec3( -1, -1, 1 ) ) * glm::frustumRH_ZO( -fw, +fw, +fh, -fh, zn, zf );
+}
+
+// A mesh that doesn't change: triangles in a GPU buffer
+struct Mesh
+{
+	SDL_GPUBuffer *buffer;
+	Uint32 vertices;
+};
 
 struct TextVertex
 {
@@ -61,6 +109,16 @@ struct GpuRenderer : public IRenderer
 	SDL_Window *window;
 	SDL_GPUDevice *device;
 	SDL_GPUGraphicsPipeline *textPipeline;
+	SDL_GPUGraphicsPipeline *backgroundPipeline;	// no depth test (the sky)
+	SDL_GPUGraphicsPipeline *groundPipeline;		// depth test, no depth written: nothing is below the ground
+	SDL_GPUGraphicsPipeline *solidPipeline;			// depth test and depth written
+	SDL_GPUTextureFormat depthFormat;
+	SDL_GPUSampleCount sampleCount;
+	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
+	Uint32 targetWidth, targetHeight;
+	Mesh sky, ground, track, playerCar, opponentCar;
+	long trackBuiltFor;							// race.track the track mesh is for, -2 if none
+	bool trackBuiltSuperLeague;
 	SDL_GPUSampler *sampler;
 	SDL_GPUBuffer *vertexBuffer, *indexBuffer;
 	SDL_GPUTransferBuffer *transfer;
@@ -72,11 +130,16 @@ struct GpuRenderer : public IRenderer
 	int width, height;
 	int swapInterval;						// the one the swapchain has
 
-	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), sampler( NULL ),
+	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), backgroundPipeline( NULL ),
+		groundPipeline( NULL ), solidPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
+		trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), font( NULL ), fontSize( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
 	{
 		statsLines[0] = statsLines[1] = NULL;
+		Mesh none = { NULL, 0 };
+		sky = ground = track = playerCar = opponentCar = none;
 	}
 
 	bool UsesOpenGL( void ) { return false; }
@@ -93,7 +156,8 @@ struct GpuRenderer : public IRenderer
 		}
 		printf( "Hi-res renderer: %s\n", SDL_GetGPUDeviceDriver( device ) );
 
-		if (!CreateTextPipeline())
+		ChooseFormats();
+		if (!CreateTextPipeline() || !CreateSolidPipelines())
 		{
 			printf( "The hi-res renderer can't make its pipelines: %s\n", SDL_GetError() );
 			exit( 1 );
@@ -104,6 +168,7 @@ struct GpuRenderer : public IRenderer
 			exit( 1 );
 		}
 		textEngine = TTF_CreateGPUTextEngine( device );
+		CreateStaticMeshes();
 		SDL_GetWindowSizeInPixels( window, &width, &height );
 		return textEngine != NULL;
 	}
@@ -122,6 +187,14 @@ struct GpuRenderer : public IRenderer
 		if (indexBuffer) SDL_ReleaseGPUBuffer( device, indexBuffer );
 		if (sampler) SDL_ReleaseGPUSampler( device, sampler );
 		if (textPipeline) SDL_ReleaseGPUGraphicsPipeline( device, textPipeline );
+		if (backgroundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, backgroundPipeline );
+		if (groundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, groundPipeline );
+		if (solidPipeline) SDL_ReleaseGPUGraphicsPipeline( device, solidPipeline );
+		Mesh *meshes[] = { &sky, &ground, &track, &playerCar, &opponentCar };
+		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
+			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
+		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
+		if (msaaTexture) SDL_ReleaseGPUTexture( device, msaaTexture );
 		SDL_ReleaseWindowFromGPUDevice( device, window );
 		SDL_DestroyGPUDevice( device );
 		device = NULL;
@@ -177,6 +250,9 @@ struct GpuRenderer : public IRenderer
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
+		info.target_info.has_depth_stencil_target = true;
+		info.target_info.depth_stencil_format = depthFormat;
+		info.multisample_state.sample_count = sampleCount;
 		textPipeline = SDL_CreateGPUGraphicsPipeline( device, &info );
 		SDL_ReleaseGPUShader( device, vs );
 		SDL_ReleaseGPUShader( device, fs );
@@ -191,6 +267,246 @@ struct GpuRenderer : public IRenderer
 		samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler = SDL_CreateGPUSampler( device, &samplerInfo );
 		return textPipeline && sampler;
+	}
+
+	// The best depth format and edge smoothing the GPU has for the window
+	void ChooseFormats( void )
+	{
+		const SDL_GPUTextureFormat depths[] = { SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM,
+												SDL_GPU_TEXTUREFORMAT_D16_UNORM };
+		for (size_t i = 0; i < sizeof(depths) / sizeof(depths[0]); i++)
+			if (SDL_GPUTextureSupportsFormat( device, depths[i], SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET ))
+			{
+				depthFormat = depths[i];
+				break;
+			}
+		SDL_GPUTextureFormat colourFormat = SDL_GetGPUSwapchainTextureFormat( device, window );
+		if (SDL_GPUTextureSupportsSampleCount( device, colourFormat, SDL_GPU_SAMPLECOUNT_4 ) &&
+			SDL_GPUTextureSupportsSampleCount( device, depthFormat, SDL_GPU_SAMPLECOUNT_4 ))
+			sampleCount = SDL_GPU_SAMPLECOUNT_4;
+	}
+
+	SDL_GPUGraphicsPipeline *CreateSolidPipeline( SDL_GPUShader *vs, SDL_GPUShader *fs, bool depthTest, bool depthWrite )
+	{
+		SDL_GPUVertexBufferDescription buffer;
+		SDL_zero( buffer );
+		buffer.pitch = sizeof(SolidVertex);
+		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+		SDL_GPUVertexAttribute attributes[2];
+		SDL_zero( attributes );
+		attributes[0].location = 0;
+		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+		attributes[1].location = 1;
+		attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+		attributes[1].offset = 3 * sizeof(float);
+
+		SDL_GPUColorTargetDescription target;
+		SDL_zero( target );
+		target.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+
+		SDL_GPUGraphicsPipelineCreateInfo info;
+		SDL_zero( info );
+		info.vertex_shader = vs;
+		info.fragment_shader = fs;
+		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+		info.vertex_input_state.num_vertex_buffers = 1;
+		info.vertex_input_state.vertex_attributes = attributes;
+		info.vertex_input_state.num_vertex_attributes = 2;
+		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		info.multisample_state.sample_count = sampleCount;
+		info.depth_stencil_state.enable_depth_test = depthTest;
+		info.depth_stencil_state.enable_depth_write = depthWrite;
+		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;	// reversed depth: nearer is larger
+		info.target_info.color_target_descriptions = &target;
+		info.target_info.num_color_targets = 1;
+		info.target_info.has_depth_stencil_target = true;
+		info.target_info.depth_stencil_format = depthFormat;
+		return SDL_CreateGPUGraphicsPipeline( device, &info );
+	}
+
+	bool CreateSolidPipelines( void )
+	{
+		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
+		if (!vs || !fs)
+			return false;
+		backgroundPipeline = CreateSolidPipeline( vs, fs, false, false );
+		groundPipeline = CreateSolidPipeline( vs, fs, true, false );
+		solidPipeline = CreateSolidPipeline( vs, fs, true, true );
+		SDL_ReleaseGPUShader( device, vs );
+		SDL_ReleaseGPUShader( device, fs );
+		return backgroundPipeline && groundPipeline && solidPipeline;
+	}
+
+	// A mesh in a GPU buffer of its own, copied there now
+	Mesh UploadMesh( const SolidVertex *vertices, Uint32 count )
+	{
+		Mesh mesh = { NULL, 0 };
+		if (!count)
+			return mesh;
+		Uint32 size = count * sizeof(SolidVertex);
+		SDL_GPUBufferCreateInfo info;
+		SDL_zero( info );
+		info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+		info.size = size;
+		mesh.buffer = SDL_CreateGPUBuffer( device, &info );
+		SDL_GPUTransferBufferCreateInfo transferInfo;
+		SDL_zero( transferInfo );
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = size;
+		SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+		if (!mesh.buffer || !upload)
+		{
+			if (upload) SDL_ReleaseGPUTransferBuffer( device, upload );
+			return mesh;
+		}
+		memcpy( SDL_MapGPUTransferBuffer( device, upload, false ), vertices, size );
+		SDL_UnmapGPUTransferBuffer( device, upload );
+		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+		SDL_GPUTransferBufferLocation from = { upload, 0 };
+		SDL_GPUBufferRegion to = { mesh.buffer, 0, size };
+		SDL_UploadToGPUBuffer( copy, &from, &to, false );
+		SDL_EndGPUCopyPass( copy );
+		SDL_SubmitGPUCommandBuffer( cmd );
+		SDL_ReleaseGPUTransferBuffer( device, upload );
+		mesh.vertices = count;
+		return mesh;
+	}
+
+	void ReleaseMesh( Mesh &mesh )
+	{
+		if (mesh.buffer)
+			SDL_ReleaseGPUBuffer( device, mesh.buffer );
+		mesh.buffer = NULL;
+		mesh.vertices = 0;
+	}
+
+	// A box the size of a car, its sides shaded so its shape shows (as the stand-in draws it)
+	Mesh BoxMesh( unsigned rgb )
+	{
+		const float w = CAR_WIDTH / 2, h = CAR_HEIGHT / 2, l = CAR_LENGTH / 2;
+		const float v[8][3] = { {-w,-h,-l}, {w,-h,-l}, {w,h,-l}, {-w,h,-l}, {-w,-h,l}, {w,-h,l}, {w,h,l}, {-w,h,l} };
+		const int faces[6][4] = { {0,1,2,3}, {4,5,6,7}, {0,1,5,4}, {3,2,6,7}, {0,3,7,4}, {1,2,6,5} };
+		const float shade[6] = { 0.8f, 1.0f, 0.6f, 0.9f, 0.7f, 0.7f };
+		SolidVertex vertices[36], *out = vertices;
+		for (int f = 0; f < 6; f++)
+		{
+			SolidVertex c[4];
+			for (int k = 0; k < 4; k++)
+				c[k] = MakeVertex( v[faces[f][k]][0], v[faces[f][k]][1], v[faces[f][k]][2], rgb, shade[f] );
+			AddQuad( out, c[0], c[1], c[2], c[3] );
+		}
+		return UploadMesh( vertices, 36 );
+	}
+
+	void CreateStaticMeshes( void )
+	{
+		// The sky: a gradient over the whole picture, in clip space
+		SolidVertex s[6], *out = s;
+		AddQuad( out, MakeVertex( -1, 1, 0, SKY_TOP ), MakeVertex( 1, 1, 0, SKY_TOP ),
+				 MakeVertex( 1, -1, 0, SKY_HORIZON ), MakeVertex( -1, -1, 0, SKY_HORIZON ) );
+		sky = UploadMesh( s, 6 );
+
+		SolidVertex gr[6];
+		out = gr;
+		AddQuad( out, MakeVertex( -WORLD_SIZE, 1.0f, -WORLD_SIZE, GROUND ), MakeVertex( WORLD_SIZE, 1.0f, -WORLD_SIZE, GROUND ),
+				 MakeVertex( WORLD_SIZE, 1.0f, WORLD_SIZE, GROUND ), MakeVertex( -WORLD_SIZE, 1.0f, WORLD_SIZE, GROUND ) );
+		ground = UploadMesh( gr, 6 );
+
+		playerCar = BoxMesh( PLAYER_CAR );
+		opponentCar = BoxMesh( OPPONENT_CAR );
+	}
+
+	// The track, from the game's track pieces: each piece has four corners per cross-section
+	// (0 road left, 1 road right, 2 bottom left, 3 bottom right), as the stand-in draws it
+	void UpdateTrack( const GameState &state )
+	{
+		if (state.race.track == trackBuiltFor && state.race.super_league == trackBuiltSuperLeague)
+			return;
+		ReleaseMesh( track );
+		trackBuiltFor = state.race.track;
+		trackBuiltSuperLeague = state.race.super_league;
+
+		long count = 0;
+		const TRACK_PIECE *pieces = TrackPieces( &count );
+		if (state.race.track < 0 || !pieces)
+			return;
+		Uint32 segments = 0;
+		for (long p = 0; p < count; p++)
+			if (pieces[p].coords)
+				segments += pieces[p].numSegments;
+		SolidVertex *vertices = new SolidVertex[segments * 18];
+		SolidVertex *out = vertices;
+		for (long p = 0; p < count; p++)
+		{
+			const TRACK_PIECE &piece = pieces[p];
+			if (!piece.coords)
+				continue;
+			float px = static_cast<float>(piece.x << PIECE_SHIFT);
+			float py = static_cast<float>(piece.y << PIECE_SHIFT);
+			float pz = static_cast<float>(piece.z << PIECE_SHIFT);
+			for (long s = 0; s < piece.numSegments; s++)
+			{
+				const COORD_3D *c = piece.coords + s * 4;
+				bool startLine = (p == state.race.start_piece) && (s == piece.numSegments - 1);
+				unsigned road = startLine ? START_LINE : (((piece.firstSegment + s) & 1) ? ROAD_A : ROAD_B);
+				SolidVertex v[8], side[8];
+				for (int k = 0; k < 8; k++)
+				{
+					// heights are stored four times larger
+					v[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, road );
+					side[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, TRACK_SIDE );
+				}
+				AddQuad( out, v[0], v[4], v[5], v[1] );
+				AddQuad( out, side[0], side[2], side[6], side[4] );
+				AddQuad( out, side[5], side[7], side[3], side[1] );
+			}
+		}
+		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
+		delete[] vertices;
+	}
+
+	// The depth buffer and the multisampled picture, at the window's size
+	void UpdateTargets( Uint32 w, Uint32 h )
+	{
+		if (depthTexture && w == targetWidth && h == targetHeight)
+			return;
+		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
+		if (msaaTexture) SDL_ReleaseGPUTexture( device, msaaTexture );
+		msaaTexture = NULL;
+		SDL_GPUTextureCreateInfo info;
+		SDL_zero( info );
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.width = w;
+		info.height = h;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = sampleCount;
+		info.format = depthFormat;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		depthTexture = SDL_CreateGPUTexture( device, &info );
+		if (sampleCount != SDL_GPU_SAMPLECOUNT_1)
+		{
+			info.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+			msaaTexture = SDL_CreateGPUTexture( device, &info );
+		}
+		targetWidth = w;
+		targetHeight = h;
+	}
+
+	void DrawMesh( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline,
+				   const Mesh &mesh, const glm::mat4 &matrix )
+	{
+		if (!mesh.buffer)
+			return;
+		SDL_BindGPUGraphicsPipeline( pass, pipeline );
+		SDL_PushGPUVertexUniformData( cmd, 0, glm::value_ptr( matrix ), sizeof(glm::mat4) );
+		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
+		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
+		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
 	}
 
 	// Vsync as the game asks for it (SmoothPass turns it on during a race)
@@ -342,23 +658,25 @@ struct GpuRenderer : public IRenderer
 		}
 	}
 
-	void DrawFrame( const GameState &, double )
+	void DrawFrame( const GameState &state, double fraction )
 	{
 		ApplySwapInterval();
 		UpdateFont();
+		UpdateTrack( state );
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
 			return;
 		SDL_GPUTexture *target = NULL;
-		Uint32 targetWidth = 0, targetHeight = 0;
-		if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &target, &targetWidth, &targetHeight ) || !target)
+		Uint32 w = 0, h = 0;
+		if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &target, &w, &h ) || !target)
 		{
 			SDL_SubmitGPUCommandBuffer( cmd );		// the window is hidden or minimised
 			return;
 		}
-		width = static_cast<int>(targetWidth);
-		height = static_cast<int>(targetHeight);
+		width = static_cast<int>(w);
+		height = static_cast<int>(h);
+		UpdateTargets( w, h );
 
 		// The frame stats (F5, --fps), as PlatformSwap draws them for OpenGL
 		TextDraw draws[16];
@@ -377,14 +695,44 @@ struct GpuRenderer : public IRenderer
 
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
-		colour.texture = target;
-		colour.clear_color.r = SKY[0];
-		colour.clear_color.g = SKY[1];
-		colour.clear_color.b = SKY[2];
-		colour.clear_color.a = SKY[3];
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
-		colour.store_op = SDL_GPU_STOREOP_STORE;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &colour, 1, NULL );
+		colour.clear_color.a = 1.0f;
+		if (msaaTexture)
+		{
+			colour.texture = msaaTexture;
+			colour.store_op = SDL_GPU_STOREOP_RESOLVE;
+			colour.resolve_texture = target;
+			colour.cycle = true;
+		}
+		else
+		{
+			colour.texture = target;
+			colour.store_op = SDL_GPU_STOREOP_STORE;
+		}
+		SDL_GPUDepthStencilTargetInfo depth;
+		SDL_zero( depth );
+		depth.texture = depthTexture;
+		depth.clear_depth = 0.0f;					// reversed depth: 0 is the far plane
+		depth.load_op = SDL_GPU_LOADOP_CLEAR;
+		depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		depth.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &colour, 1, &depth );
+
+		ScenePoses poses = PosesFor( state, fraction );
+		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
+		glm::mat4 viewProjection = projection * poses.view;
+
+		DrawMesh( cmd, pass, backgroundPipeline, sky, glm::mat4( 1.0f ) );
+		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection );
+		if (state.race.track >= 0)
+			DrawMesh( cmd, pass, solidPipeline, track, viewProjection );
+		if (poses.racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
+			DrawMesh( cmd, pass, solidPipeline, opponentCar, projection * CarMatrix( poses.view, poses.opponent, CAR_HEIGHT / 4 ) );
+		if (poses.racing && state.camera.outside)
+			DrawMesh( cmd, pass, solidPipeline, playerCar, projection * CarMatrix( poses.view, poses.player, CAR_HEIGHT / 3 ) );
+
 		const float yellow[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
 		DrawText( cmd, pass, draws, textDraws, yellow );
 		SDL_EndGPURenderPass( pass );

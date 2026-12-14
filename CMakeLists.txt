@@ -147,6 +147,8 @@ else()
         platform/input.cpp
         render/classic_renderer.cpp
         render/hires_renderer.cpp
+        render/camera.cpp
+        render/camera.h
         render/renderers.cpp
         audio/audio.cpp
         audio/classic_audio.cpp
