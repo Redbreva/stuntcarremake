@@ -33,7 +33,8 @@ namespace {
 
 // Colours, as 0xRRGGBB
 const unsigned SKY_TOP = 0x3f6fc0, SKY_HORIZON = 0xa9c9ef;
-const unsigned GROUND = 0x58a050;
+// The ground: the classic ground colour (SCR_BASE_COLOUR + 13, 0x777755), made greener: grass in a heatwave
+const unsigned GROUND = 0x7a8f4c;
 const unsigned PLAYER_CAR = 0xcc0044, OPPONENT_CAR = 0x4400cc;	// the classic cars' main colours
 
 // The track's colours: the game's palette from SCR_BASE_COLOUR on (StuntCarRacer.cpp, SCPalette).
@@ -51,7 +52,26 @@ unsigned TrackColour( int index )
 	return (index >= 0 && index < 22) ? TRACK_PALETTE[index] : 0xff00ff;
 }
 // The road's edge lines alternate between these, segment by segment (as the classic road textures do)
-const unsigned ROAD_LINES[2] = { 0xffff00, 0x773333 };
+const unsigned ROAD_LINES[2] = { 0xf2d21a, 0x8a2e2a };
+const unsigned START_LINE = 0xf0f0ec;
+
+// How much grain each surface has (shaders/track.frag): asphalt, paint, the track's sides
+const float ASPHALT_GRAIN = 1.0f, PAINT_GRAIN = 0.4f, SIDE_GRAIN = 0.3f;
+
+// Asphalt for each classic road colour: as far apart in shade as the classic colours, and the
+// super league's greener road is greener asphalt
+unsigned Asphalt( int index )
+{
+	switch (index - SCR_BASE)
+	{
+		case 0:  return 0x1f1f21;	// black: the steep segments
+		case 1:  return 0x434448;	// darker
+		case 2:  return 0x6a6a69;	// lighter
+		case 17: return 0x687466;	// super league, lighter
+		case 18: return 0x44543f;	// super league, darker
+		default: return TrackColour( index );
+	}
+}
 const float ROAD_LINE_WIDTH = 0.025f;		// of the road's width, each side
 
 // Lighting (solid.vert): towards the sun, how much light comes from all round, and how much from the sun
@@ -82,8 +102,9 @@ SolidVertex MakeVertex( float x, float y, float z, unsigned rgb )
 	return v;
 }
 
-SolidVertex Recolour( SolidVertex v, unsigned rgb )
+SolidVertex Recolour( SolidVertex v, unsigned rgb, float alpha = 1.0f )
 {
+	v.a = alpha;
 	v.r = ((rgb >> 16) & 0xff) / 255.0f;
 	v.g = ((rgb >> 8) & 0xff) / 255.0f;
 	v.b = (rgb & 0xff) / 255.0f;
@@ -173,6 +194,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *backgroundPipeline;	// no depth test (the sky)
 	SDL_GPUGraphicsPipeline *groundPipeline;		// depth test, no depth written: nothing is below the ground
 	SDL_GPUGraphicsPipeline *solidPipeline;			// depth test and depth written
+	SDL_GPUGraphicsPipeline *trackPipeline;			// the same, with asphalt and paint (track.frag)
 	SDL_GPUTextureFormat depthFormat;
 	SDL_GPUSampleCount sampleCount;
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
@@ -192,7 +214,7 @@ struct GpuRenderer : public IRenderer
 	int swapInterval;						// the one the swapchain has
 
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), backgroundPipeline( NULL ),
-		groundPipeline( NULL ), solidPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
@@ -251,6 +273,7 @@ struct GpuRenderer : public IRenderer
 		if (backgroundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, backgroundPipeline );
 		if (groundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, groundPipeline );
 		if (solidPipeline) SDL_ReleaseGPUGraphicsPipeline( device, solidPipeline );
+		if (trackPipeline) SDL_ReleaseGPUGraphicsPipeline( device, trackPipeline );
 		Mesh *meshes[] = { &sky, &ground, &track, &playerCar, &opponentCar };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
@@ -394,8 +417,10 @@ struct GpuRenderer : public IRenderer
 		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
 		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
 		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
-		if (vs && fs && groundFs)
+		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
+		if (vs && fs && groundFs && trackFs)
 		{
+			trackPipeline = CreateSolidPipeline( vs, trackFs, true, true );
 			backgroundPipeline = CreateSolidPipeline( vs, fs, false, false );
 			groundPipeline = CreateSolidPipeline( vs, groundFs, true, false );
 			solidPipeline = CreateSolidPipeline( vs, fs, true, true );
@@ -403,7 +428,8 @@ struct GpuRenderer : public IRenderer
 		if (vs) SDL_ReleaseGPUShader( device, vs );
 		if (fs) SDL_ReleaseGPUShader( device, fs );
 		if (groundFs) SDL_ReleaseGPUShader( device, groundFs );
-		return backgroundPipeline && groundPipeline && solidPipeline;
+		if (trackFs) SDL_ReleaseGPUShader( device, trackFs );
+		return backgroundPipeline && groundPipeline && solidPipeline && trackPipeline;
 	}
 
 	// A mesh in a GPU buffer of its own, copied there now
@@ -517,7 +543,7 @@ struct GpuRenderer : public IRenderer
 			{
 				const COORD_3D *c = piece.coords + s * 4;
 				bool startLine = (p == state.race.start_piece) && (s == piece.numSegments - 1);
-				unsigned road = startLine ? 0xffffff : TrackColour( piece.roadColour[s] );
+				unsigned road = Asphalt( piece.roadColour[s] );
 				unsigned sides = TrackColour( piece.sidesColour );
 				SolidVertex v[8];
 				for (int k = 0; k < 8; k++)		// heights are stored four times larger
@@ -525,19 +551,26 @@ struct GpuRenderer : public IRenderer
 
 				// The road, with a line down each edge, except on the start line and on the black
 				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates)
-				if (startLine || piece.roadColour[s] == SCR_BASE)
+				if (startLine)
+					AddQuad( out, Recolour( v[0], START_LINE, PAINT_GRAIN ), Recolour( v[4], START_LINE, PAINT_GRAIN ),
+							 Recolour( v[5], START_LINE, PAINT_GRAIN ), Recolour( v[1], START_LINE, PAINT_GRAIN ) );
+				else if (piece.roadColour[s] == SCR_BASE)
 					AddQuad( out, v[0], v[4], v[5], v[1] );
 				else
 				{
 					unsigned line = ROAD_LINES[(piece.initialColour + s) & 1];
 					SolidVertex l0 = Mix( v[0], v[1], ROAD_LINE_WIDTH ), l4 = Mix( v[4], v[5], ROAD_LINE_WIDTH );
 					SolidVertex r1 = Mix( v[1], v[0], ROAD_LINE_WIDTH ), r5 = Mix( v[5], v[4], ROAD_LINE_WIDTH );
-					AddQuad( out, Recolour( v[0], line ), Recolour( v[4], line ), Recolour( l4, line ), Recolour( l0, line ) );
+					AddQuad( out, Recolour( v[0], line, PAINT_GRAIN ), Recolour( v[4], line, PAINT_GRAIN ),
+							 Recolour( l4, line, PAINT_GRAIN ), Recolour( l0, line, PAINT_GRAIN ) );
 					AddQuad( out, l0, l4, r5, r1 );
-					AddQuad( out, Recolour( r1, line ), Recolour( r5, line ), Recolour( v[5], line ), Recolour( v[1], line ) );
+					AddQuad( out, Recolour( r1, line, PAINT_GRAIN ), Recolour( r5, line, PAINT_GRAIN ),
+							 Recolour( v[5], line, PAINT_GRAIN ), Recolour( v[1], line, PAINT_GRAIN ) );
 				}
-				AddQuad( out, Recolour( v[0], sides ), Recolour( v[2], sides ), Recolour( v[6], sides ), Recolour( v[4], sides ) );
-				AddQuad( out, Recolour( v[5], sides ), Recolour( v[7], sides ), Recolour( v[3], sides ), Recolour( v[1], sides ) );
+				AddQuad( out, Recolour( v[0], sides, SIDE_GRAIN ), Recolour( v[2], sides, SIDE_GRAIN ),
+						 Recolour( v[6], sides, SIDE_GRAIN ), Recolour( v[4], sides, SIDE_GRAIN ) );
+				AddQuad( out, Recolour( v[5], sides, SIDE_GRAIN ), Recolour( v[7], sides, SIDE_GRAIN ),
+						 Recolour( v[3], sides, SIDE_GRAIN ), Recolour( v[1], sides, SIDE_GRAIN ) );
 			}
 		}
 		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
@@ -805,7 +838,7 @@ struct GpuRenderer : public IRenderer
 		DrawMesh( cmd, pass, backgroundPipeline, sky, identity, identity, NO_LIGHT );
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, LIGHT );
 		if (state.race.track >= 0)
-			DrawMesh( cmd, pass, solidPipeline, track, viewProjection, identity, LIGHT );
+			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, LIGHT );
 		if (poses.racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
 			DrawMesh( cmd, pass, solidPipeline, opponentCar, viewProjection, CarMatrix( identity, poses.opponent, CAR_HEIGHT / 4 ), LIGHT );
 		if (poses.racing && state.camera.outside)
