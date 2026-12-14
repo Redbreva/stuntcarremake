@@ -352,6 +352,11 @@ struct GpuRenderer : public IRenderer
 			exit( 1 );
 		}
 		printf( "Hi-res renderer: %s\n", SDL_GetGPUDeviceDriver( device ) );
+		// One picture at a time: starting the next one waits until the last is on the screen, as an
+		// OpenGL swap does. The main loop's pacing expects that (StuntCarRacer.cpp, SmoothPass: a
+		// picture that returns early is followed by a sleep, which can miss a refresh), and it keeps
+		// the delay between the controls and the screen short.
+		SDL_SetGPUAllowedFramesInFlight( device, 1 );
 
 		ChooseFormats();
 		if (!CreateTextPipeline() || !CreateSolidPipelines() || !CreateShadows())
