@@ -27,6 +27,9 @@ struct CockpitModel
 	glm::vec3 armPivot[2];					// where the arms meet the chassis
 	float hubInset;							// from the wheel's centre in to the arms' outer ends
 	std::vector<ModelVertex> flame;			// the boost's flames from the exhausts (shaders/flame.frag)
+	std::vector<ModelVertex> steering;		// the steering wheel (not its column), about its hub; empty if it doesn't turn
+	glm::vec3 steeringCentre;				// its hub
+	glm::vec3 steeringAxis;					// along the column, towards the driver: it turns about this
 	glm::vec2 display[2];					// the dashboard display's corners: the instruments texture's 0,0 and 1,1
 };
 

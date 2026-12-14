@@ -53,11 +53,15 @@ void BuildWheel( ModelBuilder &b, float radius, float width, bool front )
 	const Material NUT = MakeMaterial( 0xc8c8ca, 1.0f, 0.2f, PATTERN_CHROME );
 	const V axis( 1, 0, 0 );
 
-	// The tyre: sidewalls bulging out, a flat tread with rounded shoulders
+	// The tyre: sidewalls bulging out, a flat tread with rounded shoulders. In proportion to the
+	// tyre (h is the sidewall's height), so the cockpit's small tyres have the same shape as the
+	// big ones: the radius only grows from the bead to the tread
+	const float h = radius - rim;
 	std::vector<V> outline = {
-		V( rim + 0.5f, -hw + 1.2f, 0 ), V( rim + 1.5f, -hw, 0 ), V( radius * 0.83f, -hw - 0.9f, 0 ), V( radius - 2.6f, -hw - 0.4f, 0 ),
-		V( radius - 0.4f, -hw + 2.2f, 0 ), V( radius, -hw + 5.0f, 0 ), V( radius, hw - 5.0f, 0 ), V( radius - 0.4f, hw - 2.2f, 0 ),
-		V( radius - 2.6f, hw + 0.4f, 0 ), V( radius * 0.83f, hw + 0.9f, 0 ), V( rim + 1.5f, hw, 0 ), V( rim + 0.5f, hw - 1.2f, 0 ) };
+		V( rim + 0.04f * h, -0.92f * hw, 0 ), V( rim + 0.18f * h, -hw, 0 ), V( rim + 0.5f * h, -1.03f * hw, 0 ), V( rim + 0.8f * h, -0.99f * hw, 0 ),
+		V( radius - 0.05f * h, -0.9f * hw, 0 ), V( radius - 0.01f * h, -0.78f * hw, 0 ), V( radius, -0.62f * hw, 0 ),
+		V( radius, 0.62f * hw, 0 ), V( radius - 0.01f * h, 0.78f * hw, 0 ), V( radius - 0.05f * h, 0.9f * hw, 0 ),
+		V( rim + 0.8f * h, 0.99f * hw, 0 ), V( rim + 0.5f * h, 1.03f * hw, 0 ), V( rim + 0.18f * h, hw, 0 ), V( rim + 0.04f * h, 0.92f * hw, 0 ) };
 	std::vector<V> smooth = SmoothPath( outline, 5 );
 	std::vector<glm::vec2> profile;
 	for (size_t i = 0; i < smooth.size(); i++)

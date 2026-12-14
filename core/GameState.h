@@ -48,7 +48,9 @@ struct PlayerView
 	long damage;						// crack in the roll cage (new_damage)
 	long holes;							// holes in the roll cage (nholes)
 	long boost_left;					// boostReserve
+	long boost_full;					// what the race started with (the track's StandardBoost or SuperBoost)
 	long boost_on;						// boost_activated: the flames are showing
+	long steering;						// left_right_value: -15 left, 15 right, 0 straight or off the road
 	long left_wheel_angle, right_wheel_angle;
 	long front_left_below_road, front_right_below_road;	// for the cockpit wheels
 	long piece, segment;				// track piece and segment the player is on

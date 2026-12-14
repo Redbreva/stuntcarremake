@@ -159,23 +159,29 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 		const V centre( 0.0f, -0.97f * VIEW * 30.0f - 11.0f, 30.0f );
 		const V axis = glm::normalize( V( 0.0f, 0.42f, -1.0f ) );
 		const V across( 1.0f, 0.0f, 0.0f ), upward = glm::normalize( glm::cross( axis, across ) ) * -1.0f;
+		// the wheel itself is built about its hub, to turn with the steering; the column stays
+		ModelBuilder s;
 		std::vector<V> rim;
 		for (int k = 0; k <= 64; k++)
 		{
 			float a = k * 2 * PI / 64;
-			rim.push_back( centre + (across * cosf( a ) + upward * sinf( a )) * 11.0f );
+			rim.push_back( (across * cosf( a ) + upward * sinf( a )) * 11.0f );
 		}
-		b.Tube( rim, 1.3f, 14, PAD );
+		s.Tube( rim, 1.3f, 14, PAD );
 		for (int k = 0; k < 3; k++)
 		{
 			float a = PI * 0.5f + PI + (k - 1) * PI * 0.62f;
 			if (k == 1) a = -PI * 0.5f;
 			V dir = across * cosf( a ) + upward * sinf( a );
-			b.Tube( { centre + dir * 3.0f, centre + dir * 10.2f }, 0.8f, 10, ALLOY );
+			s.Tube( { dir * 3.0f, dir * 10.2f }, 0.8f, 10, ALLOY );
 		}
-		b.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 3.4f, 0.0f ), glm::vec2( 3.4f, 1.0f ), glm::vec2( 2.6f, 1.8f ), glm::vec2( 0.0f, 2.0f ) },
-				 centre, -axis, 24, ALLOY );
-		b.Tube( { centre + axis * 1.0f, centre + axis * 30.0f }, 1.4f, 12, STEEL );
+		s.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 3.4f, 0.0f ), glm::vec2( 3.4f, 1.0f ), glm::vec2( 2.6f, 1.8f ), glm::vec2( 0.0f, 2.0f ) },
+				 V( 0.0f ), axis, 24, ALLOY );		// the boss, domed towards the driver
+		s.BakeOcclusion( 10.0f );
+		c.steering.swap( s.vertices );
+		c.steeringCentre = centre;
+		c.steeringAxis = axis;		// (axis points from the wheel towards the driver)
+		b.Tube( { centre - axis * 1.0f, centre - axis * 30.0f }, 1.4f, 12, STEEL );		// the column, into the dashboard
 	}
 
 	// The engine ahead, over the dashboard: the blower and its eight stacks in the middle, four

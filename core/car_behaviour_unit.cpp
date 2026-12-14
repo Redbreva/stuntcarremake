@@ -17,6 +17,13 @@
 #include "../Car_Behaviour.cpp"
 #undef rand
 
+// The steering the car is using: -15 left, 15 right, 0 straight; 0 too when the wheels are off
+// the road or on the chains, where the game ignores it (left_right_value, set in CarControl)
+long PlayerSteering( void )
+{
+	return left_right_value;
+}
+
 // The variables checked by reference/fidelity-check/shim.c, in the same order
 void HashCarState( ReplayHash *hash )
 {

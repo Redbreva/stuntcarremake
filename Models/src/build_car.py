@@ -364,21 +364,20 @@ def build_wheel(name, radius, width, location, mats):
     m_disc = ensure_material_slot(wheel_obj, mats["brushed_alloy"])
 
     # 1. Chunky tyre profile (inner -X to outer +X, symmetric so v=0.5 is exact tread center)
-    tyre_profile = [
-        (rim + 0.005, -hw + 0.012),
-        (rim + 0.018, -hw - 0.002),
-        (radius * 0.82, -hw - 0.012),
-        (radius - 0.028, -hw - 0.006),
-        (radius - 0.006, -hw + 0.022),
-        (radius, -hw + 0.052),
-        (radius, 0.0),
-        (radius, hw - 0.052),
-        (radius - 0.006, hw - 0.022),
-        (radius - 0.028, hw + 0.006),
-        (radius * 0.82, hw + 0.012),
-        (rim + 0.018, hw + 0.002),
-        (rim + 0.005, hw - 0.012),
+    # In proportion to the tyre, so small tyres (the cockpit's) keep the same shape as big ones:
+    # h is the sidewall's height; the radius only grows from the bead to the tread, the sidewall
+    # bulges just past the tread's edge, and the tread is flat across its middle 62%
+    h = radius - rim
+    inner = [
+        (rim + 0.04 * h, -0.92 * hw),
+        (rim + 0.18 * h, -1.00 * hw),
+        (rim + 0.50 * h, -1.03 * hw),
+        (rim + 0.80 * h, -0.99 * hw),
+        (radius - 0.05 * h, -0.90 * hw),
+        (radius - 0.01 * h, -0.78 * hw),
+        (radius, -0.62 * hw),
     ]
+    tyre_profile = inner + [(radius, 0.0)] + [(r, -x) for r, x in reversed(inner)]
     bm_tyre = bmesh.new()
     uv_t = bm_tyre.loops.layers.uv.verify()
     add_lathe_x_to_bm(bm_tyre, uv_t, tyre_profile, segments=64, mat_index=0, uv_mode="tyre")
@@ -412,11 +411,12 @@ def build_wheel(name, radius, width, location, mats):
     ]
     add_lathe_x_to_bm(bm_lip, uv_l, lip_profile, segments=48, mat_index=0)
     # Domed center hub cap
+    # (its dome finishes just inside the tyre's sidewall, not standing out past it)
     cap_profile = [
-        (0.0, hw + 0.012),
-        (rim * 0.14, hw + 0.010),
-        (rim * 0.22, hw + 0.001),
-        (rim * 0.27, hw - 0.016),
+        (0.0, hw - 0.004),
+        (rim * 0.14, hw - 0.006),
+        (rim * 0.22, hw - 0.013),
+        (rim * 0.27, hw - 0.024),
         (rim * 0.30, hw - 0.032),
     ]
     add_lathe_x_to_bm(bm_lip, uv_l, cap_profile, segments=32, mat_index=0)

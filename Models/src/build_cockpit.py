@@ -286,7 +286,10 @@ def build_cockpit_body(mats):
         lamp_mat = mats["glow_green"] if s < 0 else mats["glow_amber"]
         parts.append(create_ellipsoid(f"LampBulb_{s}", lamp_at + panel_n * 0.0035, (0.0055, 0.0035, 0.0055), lamp_mat, 12, 8))
 
-    # 4. Steering wheel (padded leather rim, 3 brushed spokes, boss & column)
+    # 4. Steering wheel (padded leather rim, 3 brushed spokes, boss & column). The rim, marker,
+    # spokes and boss go in steering_parts: main() makes them one object, "steering_wheel", which
+    # the game turns with the steering; the column stays in the body
+    steering_parts = []
     sw_centre = g2b(0.0, -0.97 * VIEW * 30.0 - 11.0, 30.0)
     sw_axis = Vector((0.0, 1.0, 0.42)).normalized()  # Blender (+Y, +Z) corresponds to game (0, +0.42, -1)
     across = Vector((1.0, 0.0, 0.0))
@@ -295,21 +298,21 @@ def build_cockpit_body(mats):
     for k in range(65):
         a = k * 2.0 * math.pi / 64.0
         rim_pts.append(sw_centre + (across * math.cos(a) + upward * math.sin(a)) * 0.110)
-    parts.append(create_swept_tube("SteeringRim", rim_pts, 0.0135, 0.0135, 14, mats["padding"]))
+    steering_parts.append(create_swept_tube("SteeringRim", rim_pts, 0.0135, 0.0135, 14, mats["padding"]))
 
     # Small red 12-o'clock top-center leather band
     band_pts = []
     for k in range(7):
         a = math.pi * 0.5 + (k - 3) * 0.045
         band_pts.append(sw_centre + (across * math.cos(a) + upward * math.sin(a)) * 0.110)
-    parts.append(create_swept_tube("SteeringTopMarker", band_pts, 0.0142, 0.0142, 12, mats["paint_marker"], cap_start=True, cap_end=True))
+    steering_parts.append(create_swept_tube("SteeringTopMarker", band_pts, 0.0142, 0.0142, 12, mats["paint_marker"], cap_start=True, cap_end=True))
 
     for k in range(3):
         a = -math.pi * 0.5 if k == 1 else (math.pi * 1.5 + (k - 1) * math.pi * 0.62)
         dir_v = across * math.cos(a) + upward * math.sin(a)
-        parts.append(create_swept_tube(f"SteeringSpoke_{k}", [sw_centre + dir_v * 0.030, sw_centre + dir_v * 0.102], 0.008, 0.008, 10, mats["brushed_alloy"]))
+        steering_parts.append(create_swept_tube(f"SteeringSpoke_{k}", [sw_centre + dir_v * 0.030, sw_centre + dir_v * 0.102], 0.008, 0.008, 10, mats["brushed_alloy"]))
     boss_prof = [(0.0, 0.0), (0.034, 0.0), (0.034, 0.010), (0.026, 0.018), (0.0, 0.020)]
-    parts.append(create_lathe_axis("SteeringBoss", boss_prof, sw_centre, sw_axis, 24, mats["brushed_alloy"]))
+    steering_parts.append(create_lathe_axis("SteeringBoss", boss_prof, sw_centre, sw_axis, 24, mats["brushed_alloy"]))
     parts.append(create_swept_tube("SteeringColumn", [sw_centre - sw_axis * 0.010, sw_centre - sw_axis * 0.300], 0.014, 0.014, 12, mats["brushed_steel"]))
 
     # 5. Exposed supercharged V8 engine + 8 side-swept chrome exhaust headers + flame_1..8
@@ -376,7 +379,7 @@ def build_cockpit_body(mats):
             flames.append(empty)
             flame_idx += 1
 
-    return parts, flames
+    return parts, flames, (steering_parts, sw_centre, sw_axis)
 
 
 def build_cockpit_arms(arm_pivot_r, wheel_centre_r, hub_inset, mats):
@@ -559,10 +562,21 @@ def main():
     cockpit_arms = build_cockpit_arms(arm_pivot_r, wheel_centre_r, hub_inset, mats)
 
     # 2. Static cockpit body
-    body_parts, _flames = build_cockpit_body(mats)
+    body_parts, _flames, steering = build_cockpit_body(mats)
     cockpit_body = body_parts[0]
     cockpit_body.name = "cockpit_body"
     join_into_target(cockpit_body, body_parts[1:])
+
+    # 3. The steering wheel on its own, so the game can turn it: its origin at the hub, its local
+    # +Z along the column pointing at the driver (the glTF export makes that local +Y)
+    sw_parts, sw_centre, sw_axis = steering
+    steering_wheel = sw_parts[0]
+    join_into_target(steering_wheel, sw_parts[1:])
+    steering_wheel.name = "steering_wheel"
+    steering_wheel.data.name = "steering_wheel"
+    place = Matrix.Translation(sw_centre) @ Vector((0.0, 0.0, 1.0)).rotation_difference(sw_axis).to_matrix().to_4x4()
+    steering_wheel.data.transform(place.inverted() @ steering_wheel.matrix_world)
+    steering_wheel.matrix_world = place
 
     # Clean save & export BEFORE adding preview camera/lights/mirrored left wheel
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)

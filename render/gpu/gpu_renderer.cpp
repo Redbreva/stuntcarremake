@@ -28,6 +28,7 @@
 #include "render/camera.h"
 #include "render/gpu/car_model.h"
 #include "render/gpu/cockpit_model.h"
+#include "render/gpu/model_loader.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
@@ -297,7 +298,10 @@ const int MAX_TEXT_ITEMS = 40;
 const long NO_OPPONENT_ID = -1;		// NO_OPPONENT (Opponent_Behaviour.h)
 const long COCKPIT_SPEED_MAX = 240;		// COCKPIT_SPEEDBAR_MAX (Car.h): the speed bar's scale; faster shows orange
 const float COCKPIT_DEPTHS = 0.96f;		// the world's depths go up to this, the cockpit's above it
-const float COCKPIT_DAMAGE_FULL = 238.0f;	// COCKPIT_TOP_WIDTH (Car.h): the damage that cracks the frame all the way
+const float COCKPIT_DAMAGE_FULL = 238.0f;
+const float COCKPIT_FULL_LOCK = 15.0f;			// left_right_value at full lock
+const float COCKPIT_STEERING_TURN = kPi / 6;	// how far the steering wheel turns then (a twelfth of a turn)
+const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)	// COCKPIT_TOP_WIDTH (Car.h): the damage that cracks the frame all the way
 
 // A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
@@ -330,6 +334,9 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *modelShadowPipeline;	// and their shadows
 	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
 	Mesh carFlame, cockpitFlame;
+	Mesh cockpitSteering;
+	float steeringTurn;						// the steering wheel's angle (radians), easing towards the steering
+	Uint64 steeringTime;					// when it was last moved (SDL_GetTicksNS)
 	SDL_GPUTexture *blankTexture;					// for the models' instruments sampler when there are none
 	SDL_GPUTexture *instruments, *instrumentsMsaa, *instrumentsDepth;	// the cockpit's display, drawn each picture
 	Mesh cockpitBody, cockpitWheel, cockpitArms;
@@ -376,6 +383,9 @@ struct GpuRenderer : public IRenderer
 		sky = ground = track = carBody = frontWheel = rearWheel = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
 		carFlame = cockpitFlame = none;
+		cockpitSteering = none;
+		steeringTurn = 0.0f;
+		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
 		cockpitBody = cockpitWheel = cockpitArms = none;
 		cockpitBuiltSuperLeague = false;
@@ -462,7 +472,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &carFlame, &cockpitFlame };
+		Mesh *meshes[] = { &sky, &ground, &track, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &carFlame, &cockpitFlame, &cockpitSteering };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -900,7 +910,8 @@ struct GpuRenderer : public IRenderer
 		ReleaseMesh( frontWheel );
 		ReleaseMesh( rearWheel );
 		carBuiltSuperLeague = superLeague;
-		BuildCarModel( carModel, superLeague );
+		if (!LoadCarModel( CAR_MODEL_FILE, carModel, superLeague ))
+			BuildCarModel( carModel, superLeague );
 		carBody = UploadVertices( carModel.body.data(), static_cast<Uint32>(carModel.body.size()), sizeof(ModelVertex) );
 		frontWheel = UploadVertices( carModel.frontWheel.data(), static_cast<Uint32>(carModel.frontWheel.size()), sizeof(ModelVertex) );
 		rearWheel = UploadVertices( carModel.rearWheel.data(), static_cast<Uint32>(carModel.rearWheel.size()), sizeof(ModelVertex) );
@@ -1451,12 +1462,15 @@ struct GpuRenderer : public IRenderer
 		ReleaseMesh( cockpitWheel );
 		ReleaseMesh( cockpitArms );
 		cockpitBuiltSuperLeague = superLeague;
-		BuildCockpitModel( cockpitModel, superLeague );
+		if (!LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
+			BuildCockpitModel( cockpitModel, superLeague );
 		cockpitBody = UploadVertices( cockpitModel.body.data(), static_cast<Uint32>(cockpitModel.body.size()), sizeof(ModelVertex) );
 		cockpitWheel = UploadVertices( cockpitModel.wheel.data(), static_cast<Uint32>(cockpitModel.wheel.size()), sizeof(ModelVertex) );
 		cockpitArms = UploadVertices( cockpitModel.arms.data(), static_cast<Uint32>(cockpitModel.arms.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitFlame );
 		cockpitFlame = UploadVertices( cockpitModel.flame.data(), static_cast<Uint32>(cockpitModel.flame.size()), sizeof(ModelVertex) );
+		ReleaseMesh( cockpitSteering );
+		cockpitSteering = UploadVertices( cockpitModel.steering.data(), static_cast<Uint32>(cockpitModel.steering.size()), sizeof(ModelVertex) );
 	}
 
 	// The cockpit's display, in its texture's pixels (INSTRUMENTS_WIDTH by INSTRUMENTS_HEIGHT): lap,
@@ -1480,9 +1494,9 @@ struct GpuRenderer : public IRenderer
 		AddText( dialSmallFont, 176, 26, DIM, "BOOST" );
 		AddText( dialFont, 34, 52, AMBER, "%s", lap );
 		AddText( dialFont, 176, 52, AMBER, "%02ld", p.boost_left );
-		AddText( dialSmallFont, 34, 134, DIM, "GAP" );
+		AddText( dialSmallFont, 34, 142, DIM, "GAP" );
 		SetFontSize( dialMidFont, 44 );
-		AddTextCentred( dialMidFont, 167.0f, 168, AMBER, "%+05ld", state.opponent.distance );
+		AddTextCentred( dialMidFont, 167.0f, 174, AMBER, "%+05ld", state.opponent.distance );
 
 		// The speed scale, 0 to 240 as the classic bar, numbered as the classic dashboard
 		const float x0 = 380.0f, x1 = 980.0f;
@@ -1503,6 +1517,25 @@ struct GpuRenderer : public IRenderer
 		AddRectangle( x0, 130.0f, x1, 166.0f, -1, 0, -1, 0, 0x10262c );
 		if (filled > 0.0f)
 			AddRectangle( x0, 130.0f, x0 + filled, 166.0f, -1, 0, -1, 0, over ? 0xffb400 : 0xffee30 );
+
+		// The boost reserve: a block for each unit the race started with, emptying as it's used
+		// (there's no more until the next race), red when it's nearly gone
+		// (in the left panel under the number, where the steering wheel doesn't hide it)
+		const float r0 = 34.0f, r1 = 302.0f, rTop = 116.0f, rBottom = 132.0f;
+		long full = p.boost_full > 0 ? p.boost_full : 1, left = p.boost_left < 0 ? 0 : p.boost_left > full ? full : p.boost_left;
+		bool low = left * 5 <= full;
+		int lit = low ? 0xff3a20 : 0x30c8ff, unlit = 0x10262c;
+		if (full <= 60)
+		{
+			float step = (r1 - r0) / full, gap = step > 6.0f ? 2.0f : 1.0f;
+			for (long u = 0; u < full; u++)
+				AddRectangle( r0 + u * step, rTop, r0 + (u + 1) * step - gap, rBottom, -1, 0, -1, 0, u < left ? lit : unlit );
+		}
+		else
+		{
+			AddRectangle( r0, rTop, r1, rBottom, -1, 0, -1, 0, unlit );
+			AddRectangle( r0, rTop, r0 + (r1 - r0) * left / full, rBottom, -1, 0, -1, 0, lit );
+		}
 
 		// boost light
 		AddRectangle( 860, 190, 1000, 228, -1, 0, -1, 0, p.boost_on ? 0xff5a10 : 0x1c1612 );
@@ -1561,6 +1594,20 @@ struct GpuRenderer : public IRenderer
 		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
 		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
 		DrawModel( cmd, pass, cockpitBody, viewProjection, eye, instruments );
+
+		// The steering wheel, turned with the steering: eased, as hands would turn it, and a
+		// twelfth of a turn at full lock (clockwise, as the driver sees it, to the right)
+		if (cockpitSteering.buffer)
+		{
+			Uint64 now = SDL_GetTicksNS();
+			float seconds = steeringTime ? static_cast<float>( static_cast<double>(now - steeringTime) / 1e9 ) : 0.0f;
+			steeringTime = now;
+			float target = static_cast<float>(p.steering) / COCKPIT_FULL_LOCK * COCKPIT_STEERING_TURN;
+			steeringTurn += (target - steeringTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
+			glm::mat4 s = glm::translate( eye, cockpitModel.steeringCentre );
+			s = glm::rotate( s, steeringTurn, cockpitModel.steeringAxis );
+			DrawModel( cmd, pass, cockpitSteering, viewProjection, s, NULL );
+		}
 
 		// The front wheels, turning as the classic's pictures do, and pushed up when they're below
 		// the road (as far up the screen as the classic moves them, at the wheels' distance)

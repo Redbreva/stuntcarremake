@@ -279,7 +279,8 @@ void main()
 	{
 		// The instruments, lit from behind, under glass
 		vec4 shown = texture(instruments, uv);
-		vec3 glass = Shade(vec3(0.0), 0.0, 0.05, n, v, ao, 0.0, 1.0);
+		// (the glass's reflections, the sun's included, kept faint so they never hide the readings)
+		vec3 glass = min(Shade(vec3(0.0), 0.0, 0.05, n, v, ao, 0.0, 1.0), vec3(0.18));
 		outColour = vec4(Hazed(shown.rgb + base * 0.15 + glass, inWorld), 1.0);
 		return;
 	}

@@ -186,6 +186,14 @@ elseif(STUNT_PLATFORM STREQUAL "MACOS")
             HEADER_FILE_ONLY ON
             MACOSX_PACKAGE_LOCATION "Resources/${_stunt_dir}")
     endforeach()
+    if(STUNT_SDL3 AND STUNT_GPU)
+        # the hi-res renderer's models (only the .glb files: their sources stay out of the app)
+        file(GLOB _stunt_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Models/*.glb")
+        target_sources(stuntcarracer PRIVATE ${_stunt_files})
+        set_source_files_properties(${_stunt_files} PROPERTIES
+            HEADER_FILE_ONLY ON
+            MACOSX_PACKAGE_LOCATION "Resources/Models")
+    endif()
     set(_stunt_files
         "${CMAKE_CURRENT_SOURCE_DIR}/DejaVuSans-Bold.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE-DejaVu"
@@ -279,9 +287,15 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/model_builder.cpp
                 render/gpu/car_model.cpp
                 render/gpu/cockpit_model.cpp
+                render/gpu/model_loader.cpp
+                render/gpu/model_loader.h
+                render/gpu/third_party/cgltf.cpp
+                render/gpu/third_party/cgltf.h
                 render/gpu/gpu_shaders.cpp
                 render/gpu/gpu_shaders.h
                 render/gpu/shaders_generated.h)
+            # cgltf is someone else's code: built as it comes, without its warnings
+            set_source_files_properties(render/gpu/third_party/cgltf.cpp PROPERTIES COMPILE_OPTIONS "-w")
         endif()
     elseif(STUNT_SDL2)
         list(APPEND STUNT_PLATFORM_DEFINITIONS USE_SDL2)

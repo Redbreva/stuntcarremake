@@ -21,12 +21,14 @@ extern TRACK_PIECE Track[MAX_PIECES_PER_TRACK];
 extern bool bSuperLeague, bPaused, raceFinished, raceWon;
 extern double gameStartTime, gameEndTime;
 extern long new_damage, nholes, boostReserve, boost_activated;
+extern long StandardBoost, SuperBoost;
 extern long leftwheel_angle, rightwheel_angle;
 extern long front_left_amount_below_road, front_right_amount_below_road;
 extern long player_current_piece, player_current_segment;
 extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
+long PlayerSteering( void );		// core/car_behaviour_unit.cpp
 
 const GameState &CurrentGameState( void )
 {
@@ -38,7 +40,9 @@ const GameState &CurrentGameState( void )
 	state.player.damage = new_damage;
 	state.player.holes = nholes;
 	state.player.boost_left = boostReserve;
+	state.player.boost_full = bSuperLeague ? SuperBoost : StandardBoost;		// as StuntCarRacer.cpp sets it at the start
 	state.player.boost_on = boost_activated;
+	state.player.steering = PlayerSteering();
 	state.player.left_wheel_angle = leftwheel_angle;
 	state.player.right_wheel_angle = rightwheel_angle;
 	state.player.front_left_below_road = front_left_amount_below_road;
