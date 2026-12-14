@@ -265,14 +265,16 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 
 void BuildDamageLights( std::vector<ModelVertex> &out )
 {
-	// On the bottom bar of the frame (as BuildCockpitModel places it: along the dashboard's top)
+	// Set into the front of the frame's bottom bar (as BuildCockpitModel places it: along the
+	// dashboard's top), so it hides nothing of the view
 	const float dz = 62.0f - 4.0f, dTop = DASH * VIEW * dz;
-	const float barTop = dTop + 0.6f + 2.4f * 0.9f;
-	const V centre( 0.0f, barTop + 1.25f, dz + 0.6f );
+	const V bar( 0.0f, dTop + 0.6f, dz + 1.2f );
+	const float barRadius = 2.4f * 0.9f;
+	const V centre( 0.0f, bar.y + 0.1f, bar.z - barRadius + 0.55f );
 	ModelBuilder b;
 	const Material HOUSING = MakeMaterial( 0x121214, 0.0f, 0.5f, PATTERN_RUBBER );
-	b.RoundedBox( centre, V( 12.6f, 1.45f, 1.1f ), 0.5f, HOUSING, 2 );
-	const float front = centre.z - 1.1f;
+	b.RoundedBox( centre, V( 12.6f, 1.5f, 0.75f ), 0.4f, HOUSING, 2 );
+	const float front = centre.z - 0.75f;
 	for (int i = 0; i < DAMAGE_LIGHTS; i++)
 	{
 		float x = -11.0f + 22.0f * i / (DAMAGE_LIGHTS - 1);
