@@ -23,7 +23,7 @@ struct ShaderCode
 
 #define SHADER(n) { #n, n##_spv, n##_spv_len, n##_msl, n##_msl_len }
 const ShaderCode shaders[] = {
-	SHADER(solid_vert), SHADER(solid_frag), SHADER(ground_frag), SHADER(track_frag),
+	SHADER(solid_vert), SHADER(solid_frag), SHADER(ground_frag), SHADER(track_frag), SHADER(sky_vert), SHADER(sky_frag),
 	SHADER(text_vert), SHADER(text_frag),
 };
 #undef SHADER

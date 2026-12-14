@@ -32,7 +32,6 @@
 namespace {
 
 // Colours, as 0xRRGGBB
-const unsigned SKY_TOP = 0x3f6fc0, SKY_HORIZON = 0xa9c9ef;
 // The ground: the classic ground colour (SCR_BASE_COLOUR + 13, 0x777755), made greener: grass in a heatwave
 const unsigned GROUND = 0x7a8f4c;
 const unsigned PLAYER_CAR = 0xcc0044, OPPONENT_CAR = 0x4400cc;	// the classic cars' main colours
@@ -74,9 +73,17 @@ unsigned Asphalt( int index )
 }
 const float ROAD_LINE_WIDTH = 0.025f;		// of the road's width, each side
 
-// Lighting (solid.vert): towards the sun, how much light comes from all round, and how much from the sun
-const glm::vec4 SUN_DIRECTION = glm::vec4( glm::normalize( glm::vec3( 0.45f, -1.0f, 0.3f ) ), 0.0f );
-const glm::vec4 LIGHT = glm::vec4( 0.6f, 0.45f, 0.0f, 0.0f );
+// Lighting (solid.vert): towards the sun (about 35 degrees up), how much light comes from all
+// round, and how much from the sun. The sky (sky.frag) puts the sun in the same place.
+const glm::vec4 UP = glm::vec4( 0.0f, 1.0f, 0.0f, 0.0f );
+const glm::vec4 SUN_DIRECTION = glm::vec4( glm::normalize( glm::vec3( 0.655f, 0.574f, 0.491f ) ), 0.0f );
+const glm::vec4 LIGHT = glm::vec4( 0.62f, 0.6f, 0.0f, 0.0f );
+
+// The sky (shaders/include/atmosphere.glsl): the haze at the horizon, the blue overhead, and how
+// far away things are before the haze takes them (about two thirds gone at that distance)
+const glm::vec3 HAZE = glm::vec3( 0.76f, 0.84f, 0.92f );
+const glm::vec3 ZENITH = glm::vec3( 0.19f, 0.40f, 0.76f );
+const float HAZE_DISTANCE = 90000.0f;
 const glm::vec4 NO_LIGHT = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
 
 struct SolidVertex
@@ -87,6 +94,17 @@ struct SolidVertex
 };
 
 // What solid.vert's uniform buffer holds (std140: each part 16-byte aligned, as these are)
+// What the fragment shaders' uniform buffer holds (atmosphere.glsl)
+struct AtmosphereUniforms
+{
+	glm::mat4 clipToDirection;
+	glm::vec4 camera;
+	glm::vec4 up;
+	glm::vec4 sun;
+	glm::vec4 haze;
+	glm::vec4 zenith;
+};
+
 struct SolidUniforms
 {
 	glm::mat4 viewProjection;
@@ -191,7 +209,7 @@ struct GpuRenderer : public IRenderer
 	SDL_Window *window;
 	SDL_GPUDevice *device;
 	SDL_GPUGraphicsPipeline *textPipeline;
-	SDL_GPUGraphicsPipeline *backgroundPipeline;	// no depth test (the sky)
+	SDL_GPUGraphicsPipeline *skyPipeline;			// no depth test (sky.vert, sky.frag)
 	SDL_GPUGraphicsPipeline *groundPipeline;		// depth test, no depth written: nothing is below the ground
 	SDL_GPUGraphicsPipeline *solidPipeline;			// depth test and depth written
 	SDL_GPUGraphicsPipeline *trackPipeline;			// the same, with asphalt and paint (track.frag)
@@ -213,7 +231,7 @@ struct GpuRenderer : public IRenderer
 	int width, height;
 	int swapInterval;						// the one the swapchain has
 
-	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), backgroundPipeline( NULL ),
+	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
@@ -270,7 +288,7 @@ struct GpuRenderer : public IRenderer
 		if (indexBuffer) SDL_ReleaseGPUBuffer( device, indexBuffer );
 		if (sampler) SDL_ReleaseGPUSampler( device, sampler );
 		if (textPipeline) SDL_ReleaseGPUGraphicsPipeline( device, textPipeline );
-		if (backgroundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, backgroundPipeline );
+		if (skyPipeline) SDL_ReleaseGPUGraphicsPipeline( device, skyPipeline );
 		if (groundPipeline) SDL_ReleaseGPUGraphicsPipeline( device, groundPipeline );
 		if (solidPipeline) SDL_ReleaseGPUGraphicsPipeline( device, solidPipeline );
 		if (trackPipeline) SDL_ReleaseGPUGraphicsPipeline( device, trackPipeline );
@@ -415,13 +433,15 @@ struct GpuRenderer : public IRenderer
 	bool CreateSolidPipelines( void )
 	{
 		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
-		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
-		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
-		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
-		if (vs && fs && groundFs && trackFs)
+		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		SDL_GPUShader *skyVs = CreateGpuShader( device, "sky_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0 );
+		SDL_GPUShader *skyFs = CreateGpuShader( device, "sky_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		if (vs && fs && groundFs && trackFs && skyVs && skyFs)
 		{
 			trackPipeline = CreateSolidPipeline( vs, trackFs, true, true );
-			backgroundPipeline = CreateSolidPipeline( vs, fs, false, false );
+			skyPipeline = CreateSolidPipeline( skyVs, skyFs, false, false );
 			groundPipeline = CreateSolidPipeline( vs, groundFs, true, false );
 			solidPipeline = CreateSolidPipeline( vs, fs, true, true );
 		}
@@ -429,7 +449,9 @@ struct GpuRenderer : public IRenderer
 		if (fs) SDL_ReleaseGPUShader( device, fs );
 		if (groundFs) SDL_ReleaseGPUShader( device, groundFs );
 		if (trackFs) SDL_ReleaseGPUShader( device, trackFs );
-		return backgroundPipeline && groundPipeline && solidPipeline && trackPipeline;
+		if (skyVs) SDL_ReleaseGPUShader( device, skyVs );
+		if (skyFs) SDL_ReleaseGPUShader( device, skyFs );
+		return skyPipeline && groundPipeline && solidPipeline && trackPipeline;
 	}
 
 	// A mesh in a GPU buffer of its own, copied there now
@@ -495,10 +517,9 @@ struct GpuRenderer : public IRenderer
 
 	void CreateStaticMeshes( void )
 	{
-		// The sky: a gradient over the whole picture, in clip space
+		// The sky: the whole picture, in clip space (sky.frag colours it)
 		SolidVertex s[6], *out = s;
-		AddQuad( out, MakeVertex( -1, 1, 0, SKY_TOP ), MakeVertex( 1, 1, 0, SKY_TOP ),
-				 MakeVertex( 1, -1, 0, SKY_HORIZON ), MakeVertex( -1, -1, 0, SKY_HORIZON ) );
+		AddQuad( out, MakeVertex( -1, 1, 0, 0 ), MakeVertex( 1, 1, 0, 0 ), MakeVertex( 1, -1, 0, 0 ), MakeVertex( -1, -1, 0, 0 ) );
 		sky = UploadMesh( s, 6 );
 
 		SolidVertex gr[6];
@@ -834,8 +855,20 @@ struct GpuRenderer : public IRenderer
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 
+		// The sky and the haze, for all the fragment shaders: pushed once, used by every draw after
+		AtmosphereUniforms atmosphere;
+		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
+		atmosphere.clipToDirection = glm::inverse( turnOnly );
+		atmosphere.camera = glm::inverse( poses.view )[3];
+		atmosphere.up = UP;
+		atmosphere.sun = SUN_DIRECTION;
+		atmosphere.haze = glm::vec4( HAZE, HAZE_DISTANCE );
+		// seconds, for the clouds' drift; wrapped (at a point where they're out of sight) to keep the float precise
+		atmosphere.zenith = glm::vec4( ZENITH, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		SDL_PushGPUFragmentUniformData( cmd, 0, &atmosphere, sizeof(atmosphere) );
+
 		const glm::mat4 identity( 1.0f );
-		DrawMesh( cmd, pass, backgroundPipeline, sky, identity, identity, NO_LIGHT );
+		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, NO_LIGHT );
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, LIGHT );
 		if (state.race.track >= 0)
 			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, LIGHT );
