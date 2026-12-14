@@ -35,6 +35,8 @@ enum ModelPattern
 	PATTERN_RUBBER,			// dull rubber and plastic: hoses, grips
 	PATTERN_GLOW,			// lights: the colour as it is, not lit
 	PATTERN_VISOR,			// a tinted visor: dark glossy glass
+	PATTERN_FOLIAGE,		// leaves and needles: clumps of light and shade (extra: varies it tree to tree)
+	PATTERN_LED,			// a damage light (extra: 0 to 1 along the crack's row, 2 and up the holes' row)
 };
 
 struct ModelVertex

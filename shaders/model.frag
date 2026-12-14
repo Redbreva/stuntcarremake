@@ -20,17 +20,29 @@ layout(location = 0) out vec4 outColour;
 #include "include/sky.glsl"
 
 layout(set = 2, binding = 2) uniform sampler2D instruments;	// the dashboard's display
+layout(set = 2, binding = 3) uniform sampler2DShadow shadowCockpitMap;	// the cockpit's own shadows
 
 // What changes from model to model (render/gpu/gpu_renderer.cpp, ModelParams)
 layout(set = 3, binding = 1) uniform Model
 {
 	vec4 state;			// x: damage (0 to 1 along the frame's top), y: holes, z: boost, w: seconds
 	vec4 options;		// x: 1 for the cockpit
+	mat4 shadowCockpit;	// the world to the cockpit's shadow map
 };
+
+// The cockpit's shadows on itself: the cage, the steering wheel and the front wheels' arms
+float SunlightCockpit( vec3 world, vec3 normal )
+{
+	vec3 towardsSun = dot(normal, sun.xyz) < 0.0 ? -normal : normal;
+	vec3 at = InMap(shadowCockpit, world + towardsSun * 0.6 + sun.xyz * 0.6);
+	if (at.z >= 1.0 || any(lessThan(at.xy, vec2(0.0))) || any(greaterThan(at.xy, vec2(1.0))))
+		return 1.0;
+	return SunIn(shadowCockpitMap, at);
+}
 
 const float PI = 3.14159265;
 const int PLAIN = 0, PAINT = 1, CHROME = 2, BRUSHED = 3, CAST = 4, TYRE = 5, CARBON = 6, PADDING = 7,
-		  DISPLAY = 8, EXHAUST = 9, FRAME = 10, RUBBER = 11, GLOW = 12, VISOR = 13;
+		  DISPLAY = 8, EXHAUST = 9, FRAME = 10, RUBBER = 11, GLOW = 12, VISOR = 13, FOLIAGE = 14, LED = 15;
 
 // The normal tilted by a bump height (in model units) that varies over the surface, without
 // needing tangents: from how the position and the height change across the pixel
@@ -148,6 +160,34 @@ void main()
 		outColour = vec4(base, 1.0);
 		return;
 	}
+	if (pattern == LED)
+	{
+		// The damage lights (render/gpu/cockpit_model.cpp, BuildDamageLights). The crack's row fills
+		// green, amber, then red as the crack grows, and flashes when it's nearly across; the holes'
+		// row has a red light for each hole.
+		float which = inExtra.w;
+		bool on;
+		vec3 light;
+		if (which < 1.5)
+		{
+			float i = floor(which * 14.0 + 0.5);
+			on = state.x > 0.0 && state.x * 15.0 > i;
+			light = i < 8.0 ? vec3(0.25, 1.0, 0.3) : i < 12.0 ? vec3(1.0, 0.62, 0.08) : vec3(1.0, 0.12, 0.08);
+			if (state.x >= 0.8 && fract(state.w * 3.0) < 0.5)
+				on = false;
+		}
+		else
+		{
+			on = state.y > which - 2.0 + 0.5;
+			light = vec3(1.0, 0.1, 0.06);
+		}
+		// lit: its colour at the centre, darker towards the rim; unlit: a dark lens tinted by its colour.
+		// (abs: the domes' normals may face either way)
+		float centre = abs(dot(normalize(inNormal), v));
+		vec3 lens = on ? light * 0.6 * mix(0.2, 1.0, smoothstep(0.25, 0.95, centre)) : light * 0.06 + vec3(0.025) * centre;
+		outColour = vec4(lens, 1.0);
+		return;
+	}
 	if (pattern == PAINT || pattern == FRAME)
 	{
 		// Metallic flakes under a clear coat; slight orange peel in the coat
@@ -251,16 +291,36 @@ void main()
 	}
 	else if (pattern == CARBON)
 	{
-		// a 2 by 2 twill: tows going across and along, stepping one each row
-		vec2 w = uv * 18.0;
+		// A 2 by 2 twill of flat tows under a thick clear coat, as real carbon fibre is. The weave
+		// shows because each tow's fibres run one way, and a tow brightens or darkens with how its
+		// fibres lie to the light and the eye, so the checks change as the view moves. (Raised
+		// tows looked like treadplate.)
+		const float WEAVE = 36.0;
+		vec2 w = uv * WEAVE;
 		vec2 cell = floor(w);
 		bool across = mod(cell.x + cell.y, 4.0) < 2.0;
 		vec2 f = fract(w);
-		float tow = across ? f.y : f.x;
-		float shade = 0.85 + 0.3 * sin(tow * PI);
-		float fade = clamp(1.5 - 2.0 * 18.0 * length(fwidth(uv)), 0.0, 1.0);
-		base *= mix(1.0, shade, fade);
-		height = (sin(tow * PI) - 0.5) * 0.05 * fade;
+		float side = across ? f.y : f.x;				// across the tow
+		// the directions of u and v on the surface, in the world
+		vec3 dpx = dFdx(inWorld), dpy = dFdy(inWorld);
+		vec2 dux = dFdx(uv), duy = dFdy(uv);
+		float det = dux.x * duy.y - dux.y * duy.x;
+		vec3 alongU = dpx * duy.y - dpy * dux.y, alongV = dpy * dux.x - dpx * duy.x;
+		vec3 fibre = across ? alongU : alongV;
+		fibre = abs(det) > 1e-14 && dot(fibre, fibre) > 1e-20 ? normalize(fibre - n * dot(fibre, n)) : vec3(0.0);
+		// how the tow scatters: fibres across the eye look light, fibres along it dark, and the
+		// sun gives a streak across the fibres where it would be mirrored
+		vec3 flat_v = v - n * dot(v, n);
+		float facing = dot(flat_v, flat_v) > 1e-6 ? abs(dot(fibre, normalize(flat_v))) : 0.5;
+		vec3 h = normalize(sun.xyz + v);
+		float streak = pow(sqrt(max(0.0, 1.0 - dot(fibre, h) * dot(fibre, h))), 40.0) * max(dot(n, sun.xyz), 0.0);
+		float tone = mix(1.45, 0.6, facing) + streak * 1.5;
+		tone *= 0.88 + 0.12 * sin(side * PI);								// rounded a little across the tow
+		tone *= mix(0.55, 1.0, smoothstep(0.0, 0.06, side) * smoothstep(1.0, 0.94, side));	// the gaps between tows
+		// fade to the average where the weave is finer than a pixel
+		float fade = clamp(1.5 - 2.0 * WEAVE * length(fwidth(uv)), 0.0, 1.0);
+		base *= mix(1.0, tone, fade);
+		rough = 0.35;
 		coat = 1.0;
 	}
 	else if (pattern == PADDING)
@@ -288,10 +348,24 @@ void main()
 	{
 		coat = 0.0;
 	}
+	else if (pattern == FOLIAGE)
+	{
+		// Leaves: clumps catching the light, with gaps of shade between them, and the odd lighter
+		// or darker spray. (World units: a tree is 1000 to 2500 tall.)
+		vec3 q = local + vec3(inExtra.w * 517.0);
+		float clumps = Detail(q, 1.0 / 140.0, footprint) * 0.55 + Detail(q, 1.0 / 45.0, footprint) * 0.3
+					 + Detail(q, 1.0 / 14.0, footprint) * 0.15;
+		base *= 0.55 + 0.9 * clumps;
+		height = (clumps - 0.5) * 60.0;
+		metal = 0.0;
+		rough = 0.85;
+		coat = 0.0;
+	}
 
 	n = Bumped(n, inWorld, height);
 	float sunlight = dot(n, sun.xyz) <= 0.0 ? 0.0
-				   : options.x > 0.5 ? SunlightFar(inWorld, normalize(inNormal)) : Sunlight(inWorld, normalize(inNormal));
+				   : options.x > 0.5 ? min(SunlightFar(inWorld, normalize(inNormal)), SunlightCockpit(inWorld, normalize(inNormal)))
+				   : Sunlight(inWorld, normalize(inNormal));
 	vec3 colour = Shade(base, metal, rough, n, v, ao, coat, sunlight);
 
 	// A soft shoulder instead of clipping bright highlights

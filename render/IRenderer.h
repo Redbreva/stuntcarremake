@@ -32,6 +32,10 @@ struct IRenderer
 	// false: the renderer draws in the window with SDL's GPU API and shows its own pictures
 	// (PlatformGPUWindow); the game's OpenGL context goes on a hidden window
 	virtual bool UsesOpenGL( void ) { return true; }
+	// F8: load the models again (the hi-res renderer's Models/*.glb, after an export from Blender)
+	virtual void ReloadModels( void ) {}
+	// --model-viewer: the car on a turntable instead of the game (the hi-res renderer)
+	virtual void ShowModelViewer( void ) {}
 	virtual ~IRenderer() {}
 };
 

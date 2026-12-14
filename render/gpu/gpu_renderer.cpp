@@ -29,6 +29,7 @@
 #include "render/gpu/car_model.h"
 #include "render/gpu/cockpit_model.h"
 #include "render/gpu/model_loader.h"
+#include "render/gpu/scenery.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
@@ -104,7 +105,17 @@ const float HAZE_DISTANCE = 140000.0f;
 const Uint32 SHADOW_NEAR_SIZE = 4096, SHADOW_FAR_SIZE = 2048;
 const float SHADOW_NEAR_HALF = 12000.0f, SHADOW_NEAR_DEPTH = 60000.0f;
 const float SHADOW_FAR_HALF = 52000.0f, SHADOW_FAR_DEPTH = 90000.0f;
+// and the cockpit's own, round the driver: the cage, the wheel and the arms shading the dashboard
+const Uint32 SHADOW_COCKPIT_SIZE = 2048;
+const float SHADOW_COCKPIT_HALF = 260.0f, SHADOW_COCKPIT_DEPTH = 3000.0f;
 const glm::vec3 TRACK_CENTRE = glm::vec3( 32768.0f, 0.0f, 32768.0f );
+
+// How far the camera sees: further than the classic (FAR_Z), so that the countryside
+// (render/gpu/scenery.cpp) fades into the haze rather than appearing at a line
+const float GPU_FAR_Z = 4.0f * FAR_Z;
+
+// --model-viewer: how fast the car turns (radians a second)
+const float VIEWER_TURN = 0.35f;
 
 // The sun's view of a square of the world centred on centre: half across each way. Its centre
 // is moved to a whole texel, so the shadows' edges don't crawl as the camera moves.
@@ -152,6 +163,7 @@ struct ModelParams
 {
 	glm::vec4 state;		// x: damage (0 to 1), y: holes, z: boost, w: seconds
 	glm::vec4 options;		// x: 1 for the cockpit
+	glm::mat4 shadowCockpit;	// the world to the cockpit's shadow map
 };
 
 // How far a car's wheels have turned: worked out from how far it moves, picture by picture
@@ -298,10 +310,10 @@ const int MAX_TEXT_ITEMS = 40;
 const long NO_OPPONENT_ID = -1;		// NO_OPPONENT (Opponent_Behaviour.h)
 const long COCKPIT_SPEED_MAX = 240;		// COCKPIT_SPEEDBAR_MAX (Car.h): the speed bar's scale; faster shows orange
 const float COCKPIT_DEPTHS = 0.96f;		// the world's depths go up to this, the cockpit's above it
-const float COCKPIT_DAMAGE_FULL = 238.0f;
+const float COCKPIT_DAMAGE_FULL = 238.0f;		// COCKPIT_TOP_WIDTH (Car.h): the damage that cracks the frame all the way
 const float COCKPIT_FULL_LOCK = 15.0f;			// left_right_value at full lock
 const float COCKPIT_STEERING_TURN = kPi / 6;	// how far the steering wheel turns then (a twelfth of a turn)
-const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)	// COCKPIT_TOP_WIDTH (Car.h): the damage that cracks the frame all the way
+const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)
 
 // A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
@@ -323,13 +335,15 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *trackPipeline;			// the same, with asphalt and paint (track.frag)
 	SDL_GPUGraphicsPipeline *shadowPipeline;		// depth only, from the sun
 	SDL_GPUTextureFormat shadowFormat;
-	SDL_GPUTexture *shadowNearMap, *shadowFarMap;
+	SDL_GPUTexture *shadowNearMap, *shadowFarMap, *shadowCockpitMap;
 	SDL_GPUSampler *shadowSampler;
 	SDL_GPUTextureFormat depthFormat;
 	SDL_GPUSampleCount sampleCount;
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
 	Uint32 targetWidth, targetHeight;
 	Mesh sky, ground, track;
+	Mesh scenery;									// the countryside round the track (render/gpu/scenery.cpp)
+	std::vector<SceneryTile> sceneryTiles;			// its squares, so that only those in view are drawn
 	SDL_GPUGraphicsPipeline *modelPipeline;			// the detailed models (model.vert, model.frag)
 	SDL_GPUGraphicsPipeline *modelShadowPipeline;	// and their shadows
 	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
@@ -340,6 +354,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUTexture *blankTexture;					// for the models' instruments sampler when there are none
 	SDL_GPUTexture *instruments, *instrumentsMsaa, *instrumentsDepth;	// the cockpit's display, drawn each picture
 	Mesh cockpitBody, cockpitWheel, cockpitArms;
+	Mesh damageLights;		// the strip of damage lights on the cockpit (BuildDamageLights)
 	CockpitModel cockpitModel;
 	bool cockpitBuiltSuperLeague;
 	FontLines dialFont, dialMidFont, dialSmallFont;	// the display's
@@ -366,28 +381,31 @@ struct GpuRenderer : public IRenderer
 	Uint32 spriteCount;
 	int width, height;
 	int swapInterval;						// the one the swapchain has
+	bool reloadModels;						// F8: load Models/*.glb again before the next picture
+	bool modelViewer;						// --model-viewer: the car on a turntable, not the game
 
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), shadowPipeline( NULL ), shadowFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
-		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
+		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowCockpitMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
-		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
+		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 ),
+		reloadModels( false ), modelViewer( false )
 	{
 		FontLines noFont;
 		SDL_zero( noFont );
 		statsFont = smallFont = largeFont = noFont;
 		Mesh none = { NULL, 0 };
-		sky = ground = track = carBody = frontWheel = rearWheel = none;
+		sky = ground = track = scenery = carBody = frontWheel = rearWheel = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
 		carFlame = cockpitFlame = none;
 		cockpitSteering = none;
 		steeringTurn = 0.0f;
 		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
-		cockpitBody = cockpitWheel = cockpitArms = none;
+		cockpitBody = cockpitWheel = cockpitArms = damageLights = none;
 		cockpitBuiltSuperLeague = false;
 		dialFont = dialMidFont = dialSmallFont = noFont;
 		textLayer = ON_SCREEN;
@@ -397,6 +415,8 @@ struct GpuRenderer : public IRenderer
 	}
 
 	bool UsesOpenGL( void ) { return false; }
+	void ReloadModels( void ) { reloadModels = true; }
+	void ShowModelViewer( void ) { modelViewer = true; }
 	bool WantsSmoothPasses( void ) { return true; }
 
 	bool Create( void )
@@ -461,6 +481,7 @@ struct GpuRenderer : public IRenderer
 		if (shadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, shadowPipeline );
 		if (shadowNearMap) SDL_ReleaseGPUTexture( device, shadowNearMap );
 		if (shadowFarMap) SDL_ReleaseGPUTexture( device, shadowFarMap );
+		if (shadowCockpitMap) SDL_ReleaseGPUTexture( device, shadowCockpitMap );
 		if (shadowSampler) SDL_ReleaseGPUSampler( device, shadowSampler );
 		if (modelPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelPipeline );
 		if (modelShadowPipeline) SDL_ReleaseGPUGraphicsPipeline( device, modelShadowPipeline );
@@ -472,7 +493,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &carFlame, &cockpitFlame, &cockpitSteering };
+		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -663,6 +684,7 @@ struct GpuRenderer : public IRenderer
 	{
 		shadowNearMap = CreateShadowMap( SHADOW_NEAR_SIZE );
 		shadowFarMap = CreateShadowMap( SHADOW_FAR_SIZE );
+		shadowCockpitMap = CreateShadowMap( SHADOW_COCKPIT_SIZE );
 
 		SDL_GPUSamplerCreateInfo samplerInfo;
 		SDL_zero( samplerInfo );
@@ -716,8 +738,8 @@ struct GpuRenderer : public IRenderer
 	bool CreateModelPipelines( void )
 	{
 		SDL_GPUShader *vs = CreateGpuShader( device, "model_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
-		// the two shadow maps and the instruments; the atmosphere and the model's own values
-		SDL_GPUShader *fs = CreateGpuShader( device, "model_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2 );
+		// the two shadow maps, the instruments and the cockpit's shadow map; the atmosphere and the model's own values
+		SDL_GPUShader *fs = CreateGpuShader( device, "model_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 2 );
 		SDL_GPUShader *shadowVs = CreateGpuShader( device, "shadow_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
 		SDL_GPUShader *shadowFs = CreateGpuShader( device, "shadow_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0 );
 		SDL_GPUShader *flameFs = CreateGpuShader( device, "flame_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 2 );
@@ -966,6 +988,7 @@ struct GpuRenderer : public IRenderer
 		if (state.race.track == trackBuiltFor && state.race.super_league == trackBuiltSuperLeague)
 			return;
 		ReleaseMesh( track );
+		ReleaseMesh( scenery );
 		trackBuiltFor = state.race.track;
 		trackBuiltSuperLeague = state.race.super_league;
 
@@ -1023,6 +1046,24 @@ struct GpuRenderer : public IRenderer
 		}
 		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
 		delete[] vertices;
+
+		// The countryside, clear of the track's road edges, the same each time for each track
+		std::vector<glm::vec2> outline;
+		for (long p = 0; p < count; p++)
+		{
+			const TRACK_PIECE &piece = pieces[p];
+			if (!piece.coords)
+				continue;
+			float px = static_cast<float>(piece.x << PIECE_SHIFT), pz = static_cast<float>(piece.z << PIECE_SHIFT);
+			for (long s = 0; s < piece.numSegments; s++)
+				for (int k = 0; k < 2; k++)
+					outline.push_back( glm::vec2( px + piece.coords[s * 4 + k].x, pz + piece.coords[s * 4 + k].z ) );
+		}
+		std::vector<ModelVertex> countryside;
+		BuildScenery( outline, static_cast<unsigned>(state.race.track), countryside, sceneryTiles );
+		if (!countryside.empty())
+			scenery = UploadVertices( countryside.data(), static_cast<Uint32>(countryside.size()), sizeof(ModelVertex) );
+		printf( "Scenery: %u triangles in %u squares\n", static_cast<unsigned>(countryside.size() / 3), static_cast<unsigned>(sceneryTiles.size()) );
 	}
 
 	// The depth buffer and the multisampled picture, at the window's size
@@ -1101,9 +1142,9 @@ struct GpuRenderer : public IRenderer
 		SolidUniforms u = { viewProjection, model };
 		SDL_BindGPUGraphicsPipeline( pass, modelPipeline );
 		SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
-		SDL_GPUTextureSamplerBinding maps[3] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler },
-												 { instruments ? instruments : blankTexture, sampler } };
-		SDL_BindGPUFragmentSamplers( pass, 0, maps, 3 );
+		SDL_GPUTextureSamplerBinding maps[4] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler },
+												 { instruments ? instruments : blankTexture, sampler }, { shadowCockpitMap, shadowSampler } };
+		SDL_BindGPUFragmentSamplers( pass, 0, maps, 4 );
 		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
 		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
@@ -1131,8 +1172,39 @@ struct GpuRenderer : public IRenderer
 			DrawModel( cmd, pass, w < 2 ? frontWheel : rearWheel, viewProjection, WheelMatrix( car, w, distance ), NULL );
 	}
 
+	// Is any of the box lo to hi inside what matrix sees? (No, if all its corners are beyond the same edge.)
+	static bool BoxInView( const glm::mat4 &matrix, const glm::vec3 &lo, const glm::vec3 &hi )
+	{
+		int outside[6] = { 0, 0, 0, 0, 0, 0 };
+		for (int k = 0; k < 8; k++)
+		{
+			glm::vec4 p = matrix * glm::vec4( (k & 1) ? hi.x : lo.x, (k & 2) ? hi.y : lo.y, (k & 4) ? hi.z : lo.z, 1.0f );
+			outside[0] += p.x < -p.w;
+			outside[1] += p.x > p.w;
+			outside[2] += p.y < -p.w;
+			outside[3] += p.y > p.w;
+			outside[4] += p.z < 0.0f;
+			outside[5] += p.z > p.w;
+		}
+		for (int i = 0; i < 6; i++)
+			if (outside[i] == 8)
+				return false;
+		return true;
+	}
+
+	// The countryside's squares that matrix sees, with the pipeline and uniforms already set
+	void DrawSceneryTiles( SDL_GPURenderPass *pass, const glm::mat4 &matrix )
+	{
+		SDL_GPUBufferBinding binding = { scenery.buffer, 0 };
+		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
+		for (size_t i = 0; i < sceneryTiles.size(); i++)
+			if (BoxInView( matrix, sceneryTiles[i].lo, sceneryTiles[i].hi ))
+				SDL_DrawGPUPrimitives( pass, sceneryTiles[i].count, 1, sceneryTiles[i].first, 0 );
+	}
+
 	// One shadow map: the casters' distance from the sun
-	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count )
+	void DrawShadowMap( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *map, const glm::mat4 &sun, const Caster *casters, int count,
+						bool withScenery = true )
 	{
 		SDL_GPUDepthStencilTargetInfo depth;
 		SDL_zero( depth );
@@ -1146,6 +1218,13 @@ struct GpuRenderer : public IRenderer
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, NULL, 0, &depth );
 		for (int i = 0; i < count; i++)
 			DrawMesh( cmd, pass, casters[i].detailed ? modelShadowPipeline : shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
+		if (withScenery && count && scenery.buffer && !modelViewer)		// (count: there's a track)
+		{
+			SolidUniforms u = { sun, glm::mat4( 1.0f ) };
+			SDL_BindGPUGraphicsPipeline( pass, modelShadowPipeline );
+			SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+			DrawSceneryTiles( pass, sun );
+		}
 		SDL_EndGPURenderPass( pass );
 	}
 
@@ -1461,12 +1540,16 @@ struct GpuRenderer : public IRenderer
 		ReleaseMesh( cockpitBody );
 		ReleaseMesh( cockpitWheel );
 		ReleaseMesh( cockpitArms );
+		ReleaseMesh( damageLights );
 		cockpitBuiltSuperLeague = superLeague;
 		if (!LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
 			BuildCockpitModel( cockpitModel, superLeague );
 		cockpitBody = UploadVertices( cockpitModel.body.data(), static_cast<Uint32>(cockpitModel.body.size()), sizeof(ModelVertex) );
 		cockpitWheel = UploadVertices( cockpitModel.wheel.data(), static_cast<Uint32>(cockpitModel.wheel.size()), sizeof(ModelVertex) );
 		cockpitArms = UploadVertices( cockpitModel.arms.data(), static_cast<Uint32>(cockpitModel.arms.size()), sizeof(ModelVertex) );
+		std::vector<ModelVertex> lights;
+		BuildDamageLights( lights );
+		damageLights = UploadVertices( lights.data(), static_cast<Uint32>(lights.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitFlame );
 		cockpitFlame = UploadVertices( cockpitModel.flame.data(), static_cast<Uint32>(cockpitModel.flame.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitSteering );
@@ -1583,17 +1666,15 @@ struct GpuRenderer : public IRenderer
 
 	// The cockpit, from the driver's eye: eye is the eye's place in the world (cockpit_model.h:
 	// +z ahead, +y up, +x right)
-	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
-					  const GameState &state )
+	// Where the cockpit's parts are this picture, for drawing them and for their shadows: the body
+	// first, then the steering wheel and the front wheels and their arms. Call once a picture (the
+	// steering wheel eases towards the steering).
+	int CockpitParts( const GameState &state, const glm::mat4 &eye, Caster *parts )
 	{
 		const PlayerView &p = state.player;
-		ModelParams params;
-		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
-		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
-								  static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
-		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
-		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
-		DrawModel( cmd, pass, cockpitBody, viewProjection, eye, instruments );
+		int count = 0;
+		Caster body = { &cockpitBody, eye, true };
+		parts[count++] = body;
 
 		// The steering wheel, turned with the steering: eased, as hands would turn it, and a
 		// twelfth of a turn at full lock (clockwise, as the driver sees it, to the right)
@@ -1605,8 +1686,8 @@ struct GpuRenderer : public IRenderer
 			float target = static_cast<float>(p.steering) / COCKPIT_FULL_LOCK * COCKPIT_STEERING_TURN;
 			steeringTurn += (target - steeringTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
 			glm::mat4 s = glm::translate( eye, cockpitModel.steeringCentre );
-			s = glm::rotate( s, steeringTurn, cockpitModel.steeringAxis );
-			DrawModel( cmd, pass, cockpitSteering, viewProjection, s, NULL );
+			Caster steering = { &cockpitSteering, glm::rotate( s, steeringTurn, cockpitModel.steeringAxis ), true };
+			parts[count++] = steering;
 		}
 
 		// The front wheels, turning as the classic's pictures do, and pushed up when they're below
@@ -1621,16 +1702,36 @@ struct GpuRenderer : public IRenderer
 			glm::mat4 m = glm::translate( eye, centre + glm::vec3( 0.0f, lift, 0.0f ) );
 			if (w == 0)
 				m = glm::scale( m, glm::vec3( -1.0f, 1.0f, 1.0f ) );
-			DrawModel( cmd, pass, cockpitWheel, viewProjection, glm::rotate( m, angle, glm::vec3( 1.0f, 0.0f, 0.0f ) ), NULL );
+			Caster wheel = { &cockpitWheel, glm::rotate( m, angle, glm::vec3( 1.0f, 0.0f, 0.0f ) ), true };
+			parts[count++] = wheel;
 
 			glm::vec3 pivot = cockpitModel.armPivot[w];
 			float reach = fabsf( centre.x - pivot.x ) - cockpitModel.hubInset;
 			glm::mat4 a = glm::translate( eye, pivot );
 			if (w == 0)
 				a = glm::scale( a, glm::vec3( -1.0f, 1.0f, 1.0f ) );
-			a = glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) );
-			DrawModel( cmd, pass, cockpitArms, viewProjection, a, NULL );
+			Caster arm = { &cockpitArms, glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) ), true };
+			parts[count++] = arm;
 		}
+		return count;
+	}
+
+	// The cockpit's parts (CockpitParts), lit with their own shadows (sunCockpit: the world to their shadow map)
+	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
+					  const GameState &state, const Caster *parts, int count, const glm::mat4 &sunCockpit )
+	{
+		const PlayerView &p = state.player;
+		ModelParams params;
+		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
+		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
+								  static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
+		params.options = glm::vec4( 1.0f, 0.0f, 0.0f, 0.0f );
+		params.shadowCockpit = sunCockpit;
+		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
+		for (int i = 0; i < count; i++)
+			DrawModel( cmd, pass, *parts[i].mesh, viewProjection, parts[i].model, i == 0 ? instruments : NULL );
+		if (damageLights.buffer)
+			DrawModel( cmd, pass, damageLights, viewProjection, eye, NULL );
 		if (p.boost_on)
 		{
 			ModelParams boost = params;
@@ -1788,10 +1889,19 @@ struct GpuRenderer : public IRenderer
 	void DrawFrame( const GameState &state, double fraction )
 	{
 		ApplySwapInterval();
+		if (reloadModels)
+		{
+			// Releasing the bodies makes UpdateCar and UpdateCockpit load everything again
+			printf( "Models: loading them again\n" );
+			ReleaseMesh( carBody );
+			ReleaseMesh( cockpitBody );
+			reloadModels = false;
+		}
 		UpdateTrack( state );
 		UpdateCar( state.race.super_league );
 		UpdateCockpit( state.race.super_league );
-		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside;
+		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside && !modelViewer;
+		bool world = state.race.track >= 0 && !modelViewer;		// the track and the countryside
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
@@ -1809,6 +1919,15 @@ struct GpuRenderer : public IRenderer
 
 		// The cockpit, dashboard and text: built, then copied to the GPU before the picture is drawn
 		BuildOverlay( state );
+		if (modelViewer)
+		{
+			// Only a caption, not the game's menus
+			textItemCount = 0;
+			spriteCount = 0;
+			float line = static_cast<float>(smallFont.size) * 1.4f;
+			AddText( smallFont, line, line, YELLOW, "Model viewer: F8 loads Models/car.glb and cockpit.glb again" );
+			AddText( smallFont, line, line * 2, YELLOW, "L: super league colours (on the track menu), Escape: quit" );
+		}
 		screenSprites = spriteCount;
 		if (inCockpit)
 			BuildDisplay( state );
@@ -1819,7 +1938,20 @@ struct GpuRenderer : public IRenderer
 			DrawDisplay( cmd, draws, textDraws );
 
 		ScenePoses poses = PosesFor( state, fraction );
-		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z );
+		if (modelViewer)
+		{
+			// The car turning slowly where the track's middle is, seen from in front and above
+			float seconds = static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f;
+			glm::vec3 spot( TRACK_CENTRE.x, 0.0f, TRACK_CENTRE.z );
+			poses.racing = true;
+			poses.player.x = spot.x;
+			poses.player.y = 1.0f - CAR_GROUND - PLAYER_LIFT;		// wheels on the ground
+			poses.player.z = spot.z;
+			poses.player.x_angle = poses.player.z_angle = 0.0f;
+			poses.player.y_angle = seconds * VIEWER_TURN;
+			poses.view = glm::lookAt( spot + glm::vec3( 0.0f, 150.0f, -520.0f ), spot + glm::vec3( 0.0f, 25.0f, 0.0f ), glm::vec3( 0.0f, 1.0f, 0.0f ) );
+		}
+		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, GPU_FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
 		glm::mat4 clipToDirection = glm::inverse( turnOnly );
@@ -1828,12 +1960,12 @@ struct GpuRenderer : public IRenderer
 		const glm::mat4 identity( 1.0f );
 		Caster casters[16];
 		int casterCount = 0;
-		if (state.race.track >= 0 && track.buffer)
+		if (world && track.buffer)
 		{
 			Caster c = { &track, identity, false };
 			casters[casterCount++] = c;
 		}
-		bool showOpponent = poses.racing || state.race.mode == 1;		// TRACK_PREVIEW shows the opponent
+		bool showOpponent = (poses.racing || state.race.mode == 1) && !modelViewer;		// TRACK_PREVIEW shows the opponent
 		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
 		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
 		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
@@ -1854,6 +1986,17 @@ struct GpuRenderer : public IRenderer
 		glm::mat4 sunFar = SunMatrix( TRACK_CENTRE, SHADOW_FAR_HALF, SHADOW_FAR_DEPTH, SHADOW_FAR_SIZE );
 		DrawShadowMap( cmd, shadowNearMap, sunNear, casters, casterCount );
 		DrawShadowMap( cmd, shadowFarMap, sunFar, casters, casterCount );
+
+		// The cockpit, in front of the camera, and its own shadow map round the driver
+		glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
+		Caster cockpitParts[8];
+		int cockpitCount = 0;
+		glm::mat4 sunCockpit = SunMatrix( camera, SHADOW_COCKPIT_HALF, SHADOW_COCKPIT_DEPTH, SHADOW_COCKPIT_SIZE );
+		if (inCockpit)
+		{
+			cockpitCount = CockpitParts( state, eye, cockpitParts );
+			DrawShadowMap( cmd, shadowCockpitMap, sunCockpit, cockpitParts, cockpitCount, false );
+		}
 
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
@@ -1902,17 +2045,28 @@ struct GpuRenderer : public IRenderer
 
 		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, false );
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, true );
-		if (state.race.track >= 0)
+		if (world)
 			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true );
 		ModelParams params;
 		params.state = glm::vec4( 0.0f, 0.0f, 0.0f, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
 		params.options = glm::vec4( 0.0f );
+		if (world && scenery.buffer)
+		{
+			SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
+			SolidUniforms u = { viewProjection, identity };
+			SDL_BindGPUGraphicsPipeline( pass, modelPipeline );
+			SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+			SDL_GPUTextureSamplerBinding maps[4] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler }, { blankTexture, sampler },
+													 { shadowCockpitMap, shadowSampler } };
+			SDL_BindGPUFragmentSamplers( pass, 0, maps, 4 );
+			DrawSceneryTiles( pass, viewProjection );
+		}
 		if (showOpponent)
 			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
-		if (poses.racing && state.camera.outside)
+		if (poses.racing && (state.camera.outside || modelViewer))
 		{
 			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
-			if (state.player.boost_on)
+			if (state.player.boost_on && !modelViewer)
 			{
 				ModelParams boost = params;
 				boost.state.z = 1.0f;
@@ -1924,8 +2078,7 @@ struct GpuRenderer : public IRenderer
 		if (inCockpit)
 		{
 			SDL_SetGPUViewport( pass, &cockpitDepths );
-			glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
-			DrawCockpit( cmd, pass, viewProjection, eye, state );
+			DrawCockpit( cmd, pass, viewProjection, eye, state, cockpitParts, cockpitCount, sunCockpit );
 		}
 		DrawSprites( cmd, pass, 0, screenSprites, width, height );
 		DrawText( cmd, pass, draws, textDraws, ON_SCREEN, width, height );

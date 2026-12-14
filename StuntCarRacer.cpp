@@ -2245,6 +2245,11 @@ bool GameKeyDown( UINT key, bool repeat )
 		bOpponentPaused = !bOpponentPaused;
 		break;
 
+	case SDLK_F8:
+		if (renderer)
+			renderer->ReloadModels();
+		break;
+
 	case SDLK_F9:
 		if (frameGap > 1) frameGap--;
 		break;
@@ -2613,8 +2618,13 @@ int main(int argc, const char** argv)
 	float customScale = 0.0f;
 	bool headless = false;
 	int display = 0;
+#ifdef STUNT_DEFAULT_RENDERER
+	const char *rendererName = STUNT_DEFAULT_RENDERER;	// set by CMake (the Mac app: hires)
+#else
 	const char *rendererName = "classic";
+#endif
 	const char *audioName = NULL;
+	bool modelViewer = false;
 
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "-f"))
@@ -2666,6 +2676,8 @@ int main(int argc, const char** argv)
 			display = atoi(argv[++i]);
 		else if(!strncmp(argv[i], "--renderer=", 11))
 			rendererName = argv[i] + 11;
+		else if(!strcmp(argv[i], "--model-viewer"))
+			modelViewer = true;
 		else if(!strncmp(argv[i], "--audio=", 8))
 			audioName = argv[i] + 8;
 		else if((!strcmp(argv[i], "-w") || !strcmp(argv[i], "--width")) && i+1 < argc) {
@@ -2698,6 +2710,7 @@ int main(int argc, const char** argv)
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, hires or stub\n");
+		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
 		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
@@ -2767,6 +2780,8 @@ int main(int argc, const char** argv)
 
 
 	renderer->Create();
+	if (modelViewer)
+		renderer->ShowModelViewer();
 
 	if (!InitialiseData()) {
 		printf("Error initialising data\n");

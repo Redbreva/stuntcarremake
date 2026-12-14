@@ -70,6 +70,7 @@ endif()
 option(STUNT_SDL2 "Use SDL 2 instead of SDL 1.2" OFF)
 option(STUNT_SDL3 "Use SDL 3 (with SDL3_ttf) instead of SDL 1.2 or SDL 2" OFF)
 option(STUNT_GPU "With SDL 3: the hi-res renderer on SDL's GPU API (Metal, Vulkan)" ON)
+set(STUNT_DEFAULT_RENDERER "classic" CACHE STRING "The renderer used without --renderer: classic or hires")
 option(STUNT_GLES "Use OpenGL ES 1.x instead of desktop OpenGL" OFF)
 option(STUNT_32BIT "Build a 32-bit executable (non-Windows toolchains)" OFF)
 set(STUNT_GL4ES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../gl4es" CACHE PATH "gl4es root directory for Emscripten builds")
@@ -289,6 +290,8 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/cockpit_model.cpp
                 render/gpu/model_loader.cpp
                 render/gpu/model_loader.h
+                render/gpu/scenery.cpp
+                render/gpu/scenery.h
                 render/gpu/third_party/cgltf.cpp
                 render/gpu/third_party/cgltf.h
                 render/gpu/gpu_shaders.cpp
@@ -308,6 +311,9 @@ endif()
 list(REMOVE_DUPLICATES STUNT_PLATFORM_DEFINITIONS)
 if(STUNT_PLATFORM_DEFINITIONS)
     target_compile_definitions(stuntcarracer PRIVATE ${STUNT_PLATFORM_DEFINITIONS})
+endif()
+if(NOT STUNT_DEFAULT_RENDERER STREQUAL "classic")
+    target_compile_definitions(stuntcarracer PRIVATE STUNT_DEFAULT_RENDERER="${STUNT_DEFAULT_RENDERER}")
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
