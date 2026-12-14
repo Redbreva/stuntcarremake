@@ -8,6 +8,13 @@
 
 static Uint32 periodStart = 0;
 static int pictures = 0, ticks = 0;
+
+// Ticks are counted over the last five seconds. Smooth drawing runs them in twos and threes
+// between pictures, so a one-second count is often one tick out (49 or 51) on a steady 50 Hz.
+const int TICK_SECONDS = 5;
+static int tickCounts[TICK_SECONDS];
+static Uint32 tickTimes[TICK_SECONDS];
+static int tickSlot = 0;
 static wchar_t ratesText[100] = L"Measuring...";
 static wchar_t displayText[200] = L"";
 
@@ -37,8 +44,15 @@ static void Update( void )
 	Uint32 elapsed = now - periodStart;
 	if (elapsed < 1000)
 		return;
+	tickCounts[tickSlot] = ticks;
+	tickTimes[tickSlot] = elapsed;
+	tickSlot = (tickSlot + 1) % TICK_SECONDS;
+	int tickSum = 0;
+	Uint32 timeSum = 0;
+	for (int i = 0; i < TICK_SECONDS; i++)
+		tickSum += tickCounts[i], timeSum += tickTimes[i];
 	swprintf( ratesText, sizeof(ratesText)/sizeof(ratesText[0]), L"%.1f pictures/s, %.1f ticks/s",
-		pictures * 1000.0 / elapsed, ticks * 1000.0 / elapsed );
+		pictures * 1000.0 / elapsed, tickSum * 1000.0 / timeSum );
 	UpdateDisplayText();
 	periodStart = now;
 	pictures = ticks = 0;

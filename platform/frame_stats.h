@@ -2,7 +2,7 @@
 #define _PLATFORM_FRAME_STATS_H_
 
 // Counts what the main loop does, for the stats lines that F5 (or --fps) shows:
-// pictures shown and game ticks run per second, measured on the real clock,
+// pictures shown per second and game ticks run per second (over five seconds), on the real clock,
 // and the screen the window is on. Nothing here affects the game.
 
 void FrameStatsPicture( void );		// a picture has just been shown
