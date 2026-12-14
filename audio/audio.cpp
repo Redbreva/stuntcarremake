@@ -11,6 +11,9 @@
 #include "audio/IAudio.h"
 
 extern IAudio *CreateClassicAudio( void );
+#ifdef USE_HIRES_AUDIO
+extern IAudio *CreateHiresAudio( void );
+#endif
 
 namespace {
 
@@ -40,6 +43,10 @@ IAudio *CreateAudio( const char *name )
 {
 	if (!strcmp( name, "classic" ))
 		return CreateClassicAudio();
+#ifdef USE_HIRES_AUDIO
+	if (!strcmp( name, "hires" ))
+		return CreateHiresAudio();
+#endif
 	if (!strcmp( name, "silent" ))
 		return new SilentAudio();
 	return NULL;

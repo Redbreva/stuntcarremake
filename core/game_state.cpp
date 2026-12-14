@@ -29,6 +29,7 @@ extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
+void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
 
 const GameState &CurrentGameState( void )
 {
@@ -50,6 +51,10 @@ const GameState &CurrentGameState( void )
 	state.player.piece = player_current_piece;
 	state.player.segment = player_current_segment;
 	state.player.lap = lapNumber[PLAYER];
+	long onRoad, accelerate;
+	PlayerSoundValues( &state.player.revs, &state.player.slide, &onRoad, &accelerate );
+	state.player.on_road = onRoad != 0;
+	state.player.accelerating = accelerate != 0;
 
 	state.opponent.id = opponentsID;
 	state.opponent.piece = opponents_current_piece;

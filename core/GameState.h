@@ -55,6 +55,11 @@ struct PlayerView
 	long front_left_below_road, front_right_below_road;	// for the cockpit wheels
 	long piece, segment;				// track piece and segment the player is on
 	long lap;							// lapNumber[PLAYER]
+	// for the hi-res audio
+	long revs;							// engineRevs: 0 to 4782
+	long slide;							// player_x_speed: the car's sideways speed
+	bool on_road;						// touching_road
+	bool accelerating;					// the accelerator is down (accelerate)
 };
 
 struct RaceView

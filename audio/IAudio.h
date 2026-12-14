@@ -12,7 +12,8 @@
 // What plays the game's sounds. The game drives 14 samples through DirectSound-style calls on
 // IDirectSoundBuffer8 objects; on every system but Windows those objects (dx_linux) pass each call
 // to the IAudio in use, so the game code doesn't change. "classic" plays them with OpenAL exactly
-// as before; "silent" plays nothing (headless replays).
+// as before; "hires" hears them as sounds made as they play (audio/hires_audio.cpp); "silent"
+// plays nothing (headless replays).
 
 #include <wchar.h>
 
@@ -51,7 +52,7 @@ struct IAudio
 	virtual ~IAudio() {}
 };
 
-// The audio called name ("classic" or "silent"), or NULL if there isn't one
+// The audio called name ("classic", "hires" or "silent"), or NULL if there isn't one
 IAudio *CreateAudio( const char *name );
 
 // The audio the game plays through: a silent one until SetGameAudio is called

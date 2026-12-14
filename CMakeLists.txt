@@ -71,6 +71,7 @@ option(STUNT_SDL2 "Use SDL 2 instead of SDL 1.2" OFF)
 option(STUNT_SDL3 "Use SDL 3 (with SDL3_ttf) instead of SDL 1.2 or SDL 2" OFF)
 option(STUNT_GPU "With SDL 3: the hi-res renderer on SDL's GPU API (Metal, Vulkan)" ON)
 set(STUNT_DEFAULT_RENDERER "classic" CACHE STRING "The renderer used without --renderer: classic or hires")
+set(STUNT_DEFAULT_AUDIO "classic" CACHE STRING "The audio used without --audio: classic or hires")
 option(STUNT_GLES "Use OpenGL ES 1.x instead of desktop OpenGL" OFF)
 option(STUNT_32BIT "Build a 32-bit executable (non-Windows toolchains)" OFF)
 set(STUNT_GL4ES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../gl4es" CACHE PATH "gl4es root directory for Emscripten builds")
@@ -277,6 +278,20 @@ elseif(STUNT_PLATFORM STREQUAL "MACOS")
 endif()
 
 if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
+    # The hi-res audio: sounds made as they play, on their own thread
+    find_package(Threads REQUIRED)
+    list(APPEND STUNT_PLATFORM_DEFINITIONS USE_HIRES_AUDIO)
+    target_sources(stuntcarracer PRIVATE
+        audio/hires_audio.cpp
+        audio/sound_synth.cpp
+        audio/sound_synth.h
+        audio/engine_synth.cpp
+        audio/engine_synth.h)
+    target_link_libraries(stuntcarracer PRIVATE Threads::Threads)
+    # Test runs of the made sounds as WAV files (not built by default): tools/engine_lab.cpp
+    add_executable(engine_lab EXCLUDE_FROM_ALL tools/engine_lab.cpp audio/engine_synth.cpp audio/sound_synth.cpp)
+    target_include_directories(engine_lab PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(engine_lab PRIVATE ${STUNT_PLATFORM_COMPILE_OPTIONS})
     if(STUNT_SDL3)
         # USE_SDL2 means "SDL 2 or later": everything SDL 2 has, SDL 3 has too
         list(APPEND STUNT_PLATFORM_DEFINITIONS USE_SDL2 USE_SDL3)
@@ -311,6 +326,9 @@ endif()
 list(REMOVE_DUPLICATES STUNT_PLATFORM_DEFINITIONS)
 if(STUNT_PLATFORM_DEFINITIONS)
     target_compile_definitions(stuntcarracer PRIVATE ${STUNT_PLATFORM_DEFINITIONS})
+endif()
+if(NOT STUNT_DEFAULT_AUDIO STREQUAL "classic")
+    target_compile_definitions(stuntcarracer PRIVATE STUNT_DEFAULT_AUDIO="${STUNT_DEFAULT_AUDIO}")
 endif()
 if(NOT STUNT_DEFAULT_RENDERER STREQUAL "classic")
     target_compile_definitions(stuntcarracer PRIVATE STUNT_DEFAULT_RENDERER="${STUNT_DEFAULT_RENDERER}")
