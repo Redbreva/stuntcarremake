@@ -111,6 +111,9 @@ const glm::vec3 TRACK_CENTRE = glm::vec3( 32768.0f, 0.0f, 32768.0f );
 // (render/gpu/scenery.cpp) fades into the haze rather than appearing at a line
 const float GPU_FAR_Z = 4.0f * FAR_Z;
 
+// --model-viewer: how fast the car turns (radians a second)
+const float VIEWER_TURN = 0.35f;
+
 // The sun's view of a square of the world centred on centre: half across each way. Its centre
 // is moved to a whole texel, so the shadows' edges don't crawl as the camera moves.
 glm::mat4 SunMatrix( const glm::vec3 &centre, float half, float depth, Uint32 size )
@@ -373,6 +376,8 @@ struct GpuRenderer : public IRenderer
 	Uint32 spriteCount;
 	int width, height;
 	int swapInterval;						// the one the swapchain has
+	bool reloadModels;						// F8: load Models/*.glb again before the next picture
+	bool modelViewer;						// --model-viewer: the car on a turntable, not the game
 
 	GpuRenderer() : window( NULL ), device( NULL ), textPipeline( NULL ), skyPipeline( NULL ),
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), shadowPipeline( NULL ), shadowFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
@@ -381,7 +386,8 @@ struct GpuRenderer : public IRenderer
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
-		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 )
+		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 ),
+		reloadModels( false ), modelViewer( false )
 	{
 		FontLines noFont;
 		SDL_zero( noFont );
@@ -404,6 +410,8 @@ struct GpuRenderer : public IRenderer
 	}
 
 	bool UsesOpenGL( void ) { return false; }
+	void ReloadModels( void ) { reloadModels = true; }
+	void ShowModelViewer( void ) { modelViewer = true; }
 	bool WantsSmoothPasses( void ) { return true; }
 
 	bool Create( void )
@@ -1202,7 +1210,7 @@ struct GpuRenderer : public IRenderer
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, NULL, 0, &depth );
 		for (int i = 0; i < count; i++)
 			DrawMesh( cmd, pass, casters[i].detailed ? modelShadowPipeline : shadowPipeline, *casters[i].mesh, sun, casters[i].model, false );
-		if (count && scenery.buffer)		// (count: there's a track)
+		if (count && scenery.buffer && !modelViewer)		// (count: there's a track)
 		{
 			SolidUniforms u = { sun, glm::mat4( 1.0f ) };
 			SDL_BindGPUGraphicsPipeline( pass, modelShadowPipeline );
@@ -1851,10 +1859,19 @@ struct GpuRenderer : public IRenderer
 	void DrawFrame( const GameState &state, double fraction )
 	{
 		ApplySwapInterval();
+		if (reloadModels)
+		{
+			// Releasing the bodies makes UpdateCar and UpdateCockpit load everything again
+			printf( "Models: loading them again\n" );
+			ReleaseMesh( carBody );
+			ReleaseMesh( cockpitBody );
+			reloadModels = false;
+		}
 		UpdateTrack( state );
 		UpdateCar( state.race.super_league );
 		UpdateCockpit( state.race.super_league );
-		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside;
+		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside && !modelViewer;
+		bool world = state.race.track >= 0 && !modelViewer;		// the track and the countryside
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
@@ -1872,6 +1889,15 @@ struct GpuRenderer : public IRenderer
 
 		// The cockpit, dashboard and text: built, then copied to the GPU before the picture is drawn
 		BuildOverlay( state );
+		if (modelViewer)
+		{
+			// Only a caption, not the game's menus
+			textItemCount = 0;
+			spriteCount = 0;
+			float line = static_cast<float>(smallFont.size) * 1.4f;
+			AddText( smallFont, line, line, YELLOW, "Model viewer: F8 loads Models/car.glb and cockpit.glb again" );
+			AddText( smallFont, line, line * 2, YELLOW, "L: super league colours (on the track menu), Escape: quit" );
+		}
 		screenSprites = spriteCount;
 		if (inCockpit)
 			BuildDisplay( state );
@@ -1882,6 +1908,19 @@ struct GpuRenderer : public IRenderer
 			DrawDisplay( cmd, draws, textDraws );
 
 		ScenePoses poses = PosesFor( state, fraction );
+		if (modelViewer)
+		{
+			// The car turning slowly where the track's middle is, seen from in front and above
+			float seconds = static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f;
+			glm::vec3 spot( TRACK_CENTRE.x, 0.0f, TRACK_CENTRE.z );
+			poses.racing = true;
+			poses.player.x = spot.x;
+			poses.player.y = 1.0f - CAR_GROUND - PLAYER_LIFT;		// wheels on the ground
+			poses.player.z = spot.z;
+			poses.player.x_angle = poses.player.z_angle = 0.0f;
+			poses.player.y_angle = seconds * VIEWER_TURN;
+			poses.view = glm::lookAt( spot + glm::vec3( 0.0f, 150.0f, -520.0f ), spot + glm::vec3( 0.0f, 25.0f, 0.0f ), glm::vec3( 0.0f, 1.0f, 0.0f ) );
+		}
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, GPU_FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
@@ -1891,12 +1930,12 @@ struct GpuRenderer : public IRenderer
 		const glm::mat4 identity( 1.0f );
 		Caster casters[16];
 		int casterCount = 0;
-		if (state.race.track >= 0 && track.buffer)
+		if (world && track.buffer)
 		{
 			Caster c = { &track, identity, false };
 			casters[casterCount++] = c;
 		}
-		bool showOpponent = poses.racing || state.race.mode == 1;		// TRACK_PREVIEW shows the opponent
+		bool showOpponent = (poses.racing || state.race.mode == 1) && !modelViewer;		// TRACK_PREVIEW shows the opponent
 		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
 		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
 		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
@@ -1965,12 +2004,12 @@ struct GpuRenderer : public IRenderer
 
 		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, false );
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, true );
-		if (state.race.track >= 0)
+		if (world)
 			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true );
 		ModelParams params;
 		params.state = glm::vec4( 0.0f, 0.0f, 0.0f, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
 		params.options = glm::vec4( 0.0f );
-		if (state.race.track >= 0 && scenery.buffer)
+		if (world && scenery.buffer)
 		{
 			SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
 			SolidUniforms u = { viewProjection, identity };
@@ -1982,10 +2021,10 @@ struct GpuRenderer : public IRenderer
 		}
 		if (showOpponent)
 			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
-		if (poses.racing && state.camera.outside)
+		if (poses.racing && (state.camera.outside || modelViewer))
 		{
 			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
-			if (state.player.boost_on)
+			if (state.player.boost_on && !modelViewer)
 			{
 				ModelParams boost = params;
 				boost.state.z = 1.0f;

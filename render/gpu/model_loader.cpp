@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <string>
 #include <vector>
 #include <glm/gtc/matrix_transform.hpp>
@@ -218,6 +219,12 @@ void AddMesh( std::vector<ModelVertex> &out, const cgltf_mesh *mesh, const glm::
 			continue;
 		const cgltf_accessor *normal = cgltf_find_accessor( &p, cgltf_attribute_type_normal, 0 );
 		const cgltf_accessor *uv = cgltf_find_accessor( &p, cgltf_attribute_type_texcoord, 0 );
+		// Shading baked in Blender: a colour (or number) attribute called "ao"; Blender's exporter
+		// writes it as "_AO" (with Attributes ticked, for names starting with an underscore)
+		const cgltf_accessor *occlusion = NULL;
+		for (cgltf_size a = 0; a < p.attributes_count; a++)
+			if (p.attributes[a].name && (!strcasecmp( p.attributes[a].name, "_ao" ) || !strcasecmp( p.attributes[a].name, "ao" )))
+				occlusion = p.attributes[a].data;
 		Material look = MaterialFor( p.material, superLeague );
 		cgltf_size count = p.indices ? p.indices->count : position->count;
 		count -= count % 3;
@@ -231,13 +238,17 @@ void AddMesh( std::vector<ModelVertex> &out, const cgltf_mesh *mesh, const glm::
 				cgltf_accessor_read_float( normal, at, n, 3 );
 			if (uv)
 				cgltf_accessor_read_float( uv, at, t, 2 );
+			float shade[4] = { -1.0f, 0.0f, 0.0f, 0.0f };		// (only its first part: red, for a colour)
+			if (occlusion)
+				cgltf_accessor_read_float( occlusion, at, shade, cgltf_num_components( occlusion->type ) < 4 ? cgltf_num_components( occlusion->type ) : 4 );
 			V place = V( m * glm::vec4( xyz[0], xyz[1], xyz[2], 1.0f ) );
 			V facing = turn * V( n[0], n[1], n[2] );
 			float length = glm::length( facing );
 			facing = length > 1e-8f ? facing / length : V( 0.0f, 1.0f, 0.0f );
 			ModelVertex v = { place.x, place.y, place.z, facing.x, facing.y, facing.z,
 							  look.colour.r, look.colour.g, look.colour.b, look.metal, look.rough, static_cast<float>(look.pattern),
-							  1.0f, t[0], t[1], look.extra };
+							  // a baked value is kept, marked by being below 0 until Bake sees it
+							  occlusion ? -1.0f - glm::clamp( shade[0], 0.0f, 1.0f ) : 1.0f, t[0], t[1], look.extra };
 			out.push_back( v );
 		}
 		if (!normal)		// flat, from each triangle
@@ -359,6 +370,20 @@ void SetExtras( std::vector<ModelVertex> &vertices, const std::vector<V> &outlet
 // their own) block it too, where they are at rest, and are then taken out again
 void Bake( std::vector<ModelVertex> &vertices, float reach, const std::vector<V> &wheels, float radius, float width )
 {
+	// Shading baked in Blender (AddMesh marks it) wins; the rest is baked here
+	std::vector<float> given( vertices.size(), -1.0f );
+	size_t baked = 0;
+	for (size_t i = 0; i < vertices.size(); i++)
+		if (vertices[i].ao < 0.0f)
+		{
+			given[i] = -1.0f - vertices[i].ao;
+			vertices[i].ao = given[i];
+			baked++;
+		}
+	if (baked > 0)
+		printf( "Models: shading baked in Blender (ao) for %lu of %lu points\n", static_cast<unsigned long>(baked), static_cast<unsigned long>(vertices.size()) );
+	if (baked == vertices.size() && baked > 0)
+		return;
 	ModelBuilder b;
 	b.vertices.swap( vertices );
 	size_t own = b.vertices.size();
@@ -369,6 +394,9 @@ void Bake( std::vector<ModelVertex> &vertices, float reach, const std::vector<V>
 	b.BakeOcclusion( reach );
 	b.vertices.resize( own );
 	vertices.swap( b.vertices );
+	for (size_t i = 0; i < vertices.size(); i++)
+		if (given[i] >= 0.0f)
+			vertices[i].ao = given[i];
 }
 
 void BakePart( std::vector<ModelVertex> &vertices, float reach )
