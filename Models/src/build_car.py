@@ -1009,6 +1009,8 @@ def setup_preview_and_render(wheel_front, wheel_rear):
         target.location = tgt_pos
         cam.location = cam_pos
         cam_data.lens = lens
+        scene.render.use_stamp_filename = False  # no folder paths in the previews' metadata
+        scene.render.use_stamp_hostname = False
         scene.render.filepath = os.path.join(PREVIEW_DIR, fname)
         bpy.ops.render.render(write_still=True)
 

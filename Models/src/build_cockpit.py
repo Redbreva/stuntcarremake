@@ -488,6 +488,8 @@ def render_previews(cockpit_wheel, cockpit_arms, wheel_centre_r, arm_pivot_r):
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 800
     scene.render.resolution_percentage = 100
+    scene.render.use_stamp_filename = False  # no folder paths in the previews' metadata
+    scene.render.use_stamp_hostname = False
     scene.render.filepath = os.path.join(PREVIEW_DIR, "cockpit_pov_16x10.png")
     bpy.ops.render.render(write_still=True)
 
