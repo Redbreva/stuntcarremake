@@ -1,0 +1,56 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Redbreva
+ *
+ * Part of Stunt Car Racer Remake, licensed under the GNU Lesser General
+ * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
+ */
+
+// Where the camera and the cars are, for the renderers that draw from GameState alone (the OpenGL
+// stand-in and the GPU renderer): the game's sizes, poses made from its values exactly as the
+// classic drawing code makes them, and the view matrices. Matrices are glm's (OpenGL conventions).
+
+#ifndef _RENDER_CAMERA_H_
+#define _RENDER_CAMERA_H_
+
+#include <glm/glm.hpp>
+#include "core/GameState.h"
+
+// The game's units and sizes, as the classic renderer uses them (3D_Engine.h, Track.h, Car.h, StuntCarRacer.cpp)
+const int LOG_PRECISION_BITS = 14;
+const int PIECE_SHIFT = 26 - 14;				// LOG_CUBE_SIZE - LOG_PRECISION
+const float FULL_TURN = 65536.0f;				// MAX_ANGLE
+const float CAR_WIDTH = 162.0f, CAR_LENGTH = 256.0f, CAR_HEIGHT = 162.0f;	// VCAR_*
+const float NEAR_Z = 0.5f, FAR_Z = 131072.0f;	// FURTHEST_Z
+const float WORLD_SIZE = 16.0f * (1 << PIECE_SHIFT) * 4;	// track area (16 cubes), and some
+const float kPi = 3.14159265358979f;
+
+float Radians( long angle );
+
+// Where something is drawn: drawing units, and radians
+struct Pose
+{
+	float x, y, z;
+	float x_angle, y_angle, z_angle;
+};
+
+Pose CameraPose( const CameraView &c );
+Pose PlayerPose( const CarView &c );
+Pose OpponentPose( const OpponentView &o );
+
+// amount: 0 at from, 1 at to, the short way round for angles
+Pose Between( const Pose &from, const Pose &to, float amount );
+
+// What to draw a picture from: the game as it is now, or part way between its last two steps
+struct ScenePoses
+{
+	bool racing;				// GAME_IN_PROGRESS or GAME_OVER
+	Pose camera, player, opponent;
+	glm::mat4 view;				// the camera's view matrix
+};
+ScenePoses PosesFor( const GameState &state, double fraction );
+
+// Placed like SetCarWorldTransform: turn Z, X, Y, then move; lift raises it (the cars' boxes sit on their wheels)
+glm::mat4 CarMatrix( const glm::mat4 &view, const Pose &car, float lift );
+
+#endif

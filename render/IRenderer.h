@@ -29,6 +29,9 @@ struct IRenderer
 	// true: always draw one picture per screen refresh during a race, between the game steps in
 	// RecentGameSteps(). false: only with --smooth or the I key (the classic renderer)
 	virtual bool WantsSmoothPasses( void ) { return false; }
+	// false: the renderer draws in the window with SDL's GPU API and shows its own pictures
+	// (PlatformGPUWindow); the game's OpenGL context goes on a hidden window
+	virtual bool UsesOpenGL( void ) { return true; }
 	virtual ~IRenderer() {}
 };
 

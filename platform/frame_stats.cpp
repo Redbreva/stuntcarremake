@@ -82,6 +82,11 @@ const wchar_t *FrameStatsDisplay( void )
 
 // From StuntCarRacer.cpp
 extern bool bShowStats;
+
+bool FrameStatsOn( void )
+{
+	return bShowStats;
+}
 extern int wideScreen;
 float GetTextScale();
 
