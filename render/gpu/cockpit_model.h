@@ -35,7 +35,7 @@ struct CockpitModel
 
 void BuildCockpitModel( CockpitModel &cockpit, bool superLeague );
 
-// The damage lights: a strip set into the front of the frame's bottom bar, above the steering
+// The damage lights: a band wrapped round the front of the frame's bottom bar, above the steering
 // wheel, in the driver's line of sight. A row for the crack in the frame's top (green, amber, red as it grows, flashing
 // near the end) and a row for its holes. For any cockpit, built-in or loaded; shaders/model.frag
 // lights them from the damage.
