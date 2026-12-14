@@ -78,6 +78,26 @@ struct GameState
 // The game as it is now
 const GameState &CurrentGameState( void );
 
+// The game at its last two physics steps, during a race. The game moves the cars only once every
+// few ticks (frameGap, 6 as on the Amiga), so a renderer that draws more often draws between
+// these two, at the fraction DrawFrame is given (render/IRenderer.h). Only the moving parts
+// (camera, player, opponent) are worth drawing between; the rest is the same in both.
+struct GameSteps
+{
+	GameState previous, latest;
+	bool known;							// both steps are from this race; if not, draw the game as it is now
+	bool player_cut;					// the player's car (and so the camera) jumped between the two steps:
+										// a new race, or put back on the track. Draw the latest step
+	bool opponent_cut;					// the same for the opponent's car
+};
+
+const GameSteps &RecentGameSteps( void );
+
+// Called by the main loops after every game tick (StuntCarRacer.cpp). moved: the physics ran on
+// this tick (bFrameMoved). cut: the player's car is being put somewhere new, so the next step
+// doesn't follow from this one. Only reads the game.
+void RecordGameStep( bool moved, bool cut );
+
 // The current track's pieces (the game's own Track[] array) and how many there are
 const TRACK_PIECE *TrackPieces( long *count );
 

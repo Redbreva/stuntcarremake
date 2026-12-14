@@ -46,6 +46,7 @@
 #include "platform/window.h"
 #include "platform/input.h"
 #include "platform/timing.h"
+#include "platform/frame_stats.h"
 #endif
 #include "core/replay.h"
 
@@ -1439,7 +1440,9 @@ void RenderText( double fTime )
 		txtHelper.DrawTextLine( DXUTGetDeviceStats() );
 #else
 		
-		txtHelper.DrawFormattedTextLine( L"fTime: %0.1f  sin(fTime): %0.4f", fTime, sin(fTime) );
+		// PlatformSwap draws the frame stats over the picture (platform/frame_stats.cpp): leave room
+		txtHelper.DrawTextLine( L"" );
+		txtHelper.DrawTextLine( L"" );
 #endif
 
 #if defined(DEBUG) || defined(_DEBUG)
@@ -1816,6 +1819,9 @@ static void FinishGameTick( double fTime )
 		break;
 	}
 	bMoveFlames = TRUE;
+#ifdef linux
+	FrameStatsTick();
+#endif
 }
 
 
@@ -2468,7 +2474,7 @@ static int normalSwapInterval = 0;
 
 static bool SmoothDrawingWanted( void )
 {
-	return bSmoothDrawing && ((GameMode == GAME_IN_PROGRESS) || (GameMode == GAME_OVER));
+	return (bSmoothDrawing || renderer->WantsSmoothPasses()) && ((GameMode == GAME_IN_PROGRESS) || (GameMode == GAME_OVER));
 }
 
 static void EndSmoothPasses( void )
@@ -2532,8 +2538,9 @@ bool run = true;
 		bSmoothPicture = SmoothDrawingWanted();		// if not, finish with a normal pass
 		OnFrameMove( pd3dDevice, fTime, static_cast<float>(tickLength / 1000), NULL );
 		SmoothTick();
+		RecordGameStep( bFrameMoved, INITIALISE_PLAYER || bNewGame );
 		if (bSmoothPicture)
-			FinishGameTick( fTime );
+			FinishGameTick( DXUTGetTime() );	// the game's clock, as in the normal loop: replays run on a tick clock
 
 		*nextTick += static_cast<Uint32>(tickLength);
 		pictureTime -= tickLength;
@@ -2605,6 +2612,7 @@ int main(int argc, const char** argv)
 	int customHeight = 0;
 	float customScale = 0.0f;
 	bool headless = false;
+	int display = 0;
 	const char *rendererName = "classic";
 	const char *audioName = NULL;
 
@@ -2652,6 +2660,10 @@ int main(int argc, const char** argv)
 			exit(1);
 		}
 #endif
+		else if(!strcmp(argv[i], "--fps"))
+			bShowStats = TRUE;
+		else if(!strcmp(argv[i], "--display") && i+1 < argc)
+			display = atoi(argv[++i]);
 		else if(!strncmp(argv[i], "--renderer=", 11))
 			rendererName = argv[i] + 11;
 		else if(!strncmp(argv[i], "--audio=", 8))
@@ -2686,6 +2698,8 @@ int main(int argc, const char** argv)
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, or hires (a stand-in)\n");
+		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
+		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
 		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
@@ -2715,7 +2729,7 @@ int main(int argc, const char** argv)
 		if (!audioName) audioName = "silent";	// no sound
 	}
 #endif
-	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless };
+	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display };
 	int screenW, screenH;
 	PlatformCreateWindow( maintitle, windowOptions, &screenW, &screenH );
 	// Choose the logical layout from the window aspect ratio. The Windows build
@@ -2799,6 +2813,7 @@ int main(int argc, const char** argv)
 #ifdef SMOOTH_DRAWING
 		SmoothTick();
 #endif
+		RecordGameStep( bFrameMoved, INITIALISE_PLAYER || bNewGame );
 		renderer->DrawFrame( CurrentGameState(), 1.0 );
 		FinishGameTick( DXUTGetTime() );
 		PlatformSwap();

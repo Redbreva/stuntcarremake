@@ -8,8 +8,8 @@
 
 // A stand-in for the hi-res renderer: flat-coloured track, boxes for the cars, bars for the
 // dashboard. Its point is to prove that a renderer can draw the whole game from core/GameState.h
-// alone, so it must not use anything else from the game: no extern, no game headers, no dx_linux
-// calls. OpenGL 2.1 with its own matrices; the real one (Phase 6) will use SDL3's GPU API.
+// alone (with GameSteps, to draw between the game's steps), so it must not use anything else from
+// the game: no extern, no game headers, no dx_linux calls. OpenGL 2.1 with its own matrices; the real one (Phase 6) will use SDL3's GPU API.
 
 #include <math.h>
 #include <glm/glm.hpp>
@@ -29,6 +29,53 @@ const float WORLD_SIZE = 16.0f * (1 << PIECE_SHIFT) * 4;	// track area (16 cubes
 const float kPi = 3.14159265358979f;
 
 float Radians( long angle ) { return (static_cast<float>(angle) * 2 * kPi) / FULL_TURN; }
+
+// Where something is drawn: drawing units, and radians. Made from the game's values exactly as
+// the drawing code always has, so a pose taken straight from the game draws the same as before.
+struct Pose
+{
+	float x, y, z;
+	float x_angle, y_angle, z_angle;
+};
+
+Pose CameraPose( const CameraView &c )
+{
+	// x and z are already in drawing units; y is still fixed point
+	Pose p = { static_cast<float>(c.x), static_cast<float>(c.y >> LOG_PRECISION_BITS), static_cast<float>(c.z),
+			   Radians( c.x_angle ), Radians( c.y_angle ), Radians( c.z_angle ) };
+	return p;
+}
+
+Pose PlayerPose( const CarView &c )
+{
+	Pose p = { static_cast<float>(c.x >> LOG_PRECISION_BITS), static_cast<float>(-c.y >> LOG_PRECISION_BITS),
+			   static_cast<float>(c.z >> LOG_PRECISION_BITS), Radians( c.x_angle ), Radians( c.y_angle ), Radians( c.z_angle ) };
+	return p;
+}
+
+Pose OpponentPose( const OpponentView &o )
+{
+	Pose p = { static_cast<float>(o.x >> LOG_PRECISION_BITS), static_cast<float>(-o.y >> LOG_PRECISION_BITS),
+			   static_cast<float>(o.z >> LOG_PRECISION_BITS), o.x_angle, o.y_angle, o.z_angle };
+	return p;
+}
+
+// Difference between two angles, the short way round
+float AngleChange( float from, float to )
+{
+	return remainderf( to - from, 2 * kPi );
+}
+
+// amount: 0 at from, 1 at to. Worked out back from to, so that 1 gives exactly to
+Pose Between( const Pose &from, const Pose &to, float amount )
+{
+	float back = 1.0f - amount;
+	Pose p = { to.x - (to.x - from.x) * back, to.y - (to.y - from.y) * back, to.z - (to.z - from.z) * back,
+			   to.x_angle - AngleChange( from.x_angle, to.x_angle ) * back,
+			   to.y_angle - AngleChange( from.y_angle, to.y_angle ) * back,
+			   to.z_angle - AngleChange( from.z_angle, to.z_angle ) * back };
+	return p;
+}
 
 // The classic projection as dx_linux builds it: D3DXMatrixPerspectiveFovLH becomes a GL frustum
 // upside down, and then X and Y are turned round (its mInv)
@@ -79,7 +126,10 @@ struct HiResRenderer : public IRenderer
 			width = w, height = h;
 	}
 
-	void DrawFrame( const GameState &state, double )
+	// Draw every picture of a race between the game steps
+	bool WantsSmoothPasses( void ) { return true; }
+
+	void DrawFrame( const GameState &state, double fraction )
 	{
 		glViewport( 0, 0, width, height );
 		glClearColor( 0.45f, 0.65f, 0.95f, 1.0f );
@@ -92,7 +142,25 @@ struct HiResRenderer : public IRenderer
 		glEnable( GL_DEPTH_TEST );
 		glDepthFunc( GL_LEQUAL );
 
-		glm::mat4 view = ViewMatrix( state.camera, state.race.mode == 0 || state.race.mode == 1 );
+		bool racing = (state.race.mode == 2 || state.race.mode == 3);	// GAME_IN_PROGRESS, GAME_OVER
+
+		// Where the camera and the cars are: the game as it is now, or part way between its last
+		// two steps (the latest is the game as it is now: the cars only move at a step)
+		Pose camera = CameraPose( state.camera );
+		Pose player = PlayerPose( state.player.car );
+		Pose opponent = OpponentPose( state.opponent );
+		const GameSteps &steps = RecentGameSteps();
+		if (racing && steps.known && fraction < 1.0)
+		{
+			float amount = static_cast<float>(fraction < 0.0 ? 0.0 : fraction);
+			float carAmount = steps.player_cut ? 1.0f : amount;
+			float opponentAmount = steps.opponent_cut ? 1.0f : amount;
+			camera = Between( CameraPose( steps.previous.camera ), CameraPose( steps.latest.camera ), carAmount );
+			player = Between( PlayerPose( steps.previous.player.car ), PlayerPose( steps.latest.player.car ), carAmount );
+			opponent = Between( OpponentPose( steps.previous.opponent ), OpponentPose( steps.latest.opponent ), opponentAmount );
+		}
+
+		glm::mat4 view = state.race.mode == 0 || state.race.mode == 1 ? LookAtMatrix( state.camera ) : ViewMatrix( camera );
 		glMatrixMode( GL_PROJECTION );
 		glLoadMatrixf( glm::value_ptr( Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z ) ) );
 		glMatrixMode( GL_MODELVIEW );
@@ -101,39 +169,41 @@ struct HiResRenderer : public IRenderer
 		DrawGround();
 		DrawTrack( state );
 
-		bool racing = (state.race.mode == 2 || state.race.mode == 3);	// GAME_IN_PROGRESS, GAME_OVER
 		if (racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
-			DrawCar( view, state.opponent.x, state.opponent.y, state.opponent.z, CAR_HEIGHT / 4,
-					 state.opponent.x_angle, state.opponent.y_angle, state.opponent.z_angle, 0x2050e0 );
+			DrawCar( view, opponent, CAR_HEIGHT / 4, 0x2050e0 );
 		if (racing && state.camera.outside)
-			DrawCar( view, state.player.car.x, state.player.car.y, state.player.car.z, CAR_HEIGHT / 3,
-					 Radians( state.player.car.x_angle ), Radians( state.player.car.y_angle ), Radians( state.player.car.z_angle ), 0xe02020 );
+			DrawCar( view, player, CAR_HEIGHT / 3, 0xe02020 );
 
 		if (racing)
 			DrawDashboard( state );
 	}
 
+	// The track menu and preview look at a point (D3DXMatrixLookAtLH is glm::lookAt in dx_linux)
+	glm::mat4 LookAtMatrix( const CameraView &camera )
+	{
+		return glm::lookAt( glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) ),
+							glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) ),
+							glm::vec3( 0, 1, 0 ) );
+	}
+
 	// The classic view (OnFrameMove): move to the viewpoint, then turn. Its last step,
 	// D3DXMatrixScaling(1, -1, 1), is a translation in dx_linux, so it is one here too.
-	glm::mat4 ViewMatrix( const CameraView &camera, bool lookAt )
+	glm::mat4 ViewMatrix( const Pose &camera )
 	{
-		// The track menu and preview look at a point instead (D3DXMatrixLookAtLH is glm::lookAt in dx_linux)
-		if (lookAt)
-			return glm::lookAt( glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) ),
-								glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) ),
-								glm::vec3( 0, 1, 0 ) );
-
-		float xa = Radians( -camera.x_angle ), ya = Radians( -camera.y_angle ), za = Radians( -camera.z_angle );
+		float xa = -camera.x_angle, ya = -camera.y_angle, za = -camera.z_angle;
 		glm::mat4 m = glm::translate( glm::mat4( 1.0f ), glm::vec3( 1, -1, 1 ) );
 		m = glm::rotate( m, -za, glm::vec3( 0, 0, 1 ) );
 		m = glm::rotate( m, -xa, glm::vec3( 1, 0, 0 ) );
 		m = glm::rotate( m, ya + kPi, glm::vec3( 0, 1, 0 ) );
-		// x and z are already in drawing units; y is still fixed point
-		return glm::translate( m, glm::vec3( -static_cast<float>(camera.x), static_cast<float>(camera.y >> LOG_PRECISION_BITS), -static_cast<float>(camera.z) ) );
+		return glm::translate( m, glm::vec3( -camera.x, camera.y, -camera.z ) );
 	}
 
+	// Nothing is below the ground, so it leaves the depth buffer alone: with the classic
+	// near and far planes, the depth buffer can't tell it from the bottom of the track
+	// far away, and the edge between them flickered
 	void DrawGround( void )
 	{
+		glDepthMask( GL_FALSE );
 		Colour( 0x3c8c3c );
 		glBegin( GL_QUADS );
 		glVertex3f( -WORLD_SIZE, 1.0f, -WORLD_SIZE );
@@ -141,6 +211,7 @@ struct HiResRenderer : public IRenderer
 		glVertex3f( WORLD_SIZE, 1.0f, WORLD_SIZE );
 		glVertex3f( -WORLD_SIZE, 1.0f, WORLD_SIZE );
 		glEnd();
+		glDepthMask( GL_TRUE );
 	}
 
 	// Each piece has four corners per cross-section: 0 road left, 1 road right, 2 bottom left, 3 bottom right
@@ -174,14 +245,13 @@ struct HiResRenderer : public IRenderer
 		glEnd();
 	}
 
-	// Placed like SetCarWorldTransform: turn Z, X, Y, then move; positions are fixed point
-	void DrawCar( const glm::mat4 &view, long x, long y, long z, float lift, float xa, float ya, float za, unsigned rgb )
+	// Placed like SetCarWorldTransform: turn Z, X, Y, then move
+	void DrawCar( const glm::mat4 &view, const Pose &car, float lift, unsigned rgb )
 	{
-		glm::mat4 m = glm::translate( view, glm::vec3( static_cast<float>(x >> LOG_PRECISION_BITS),
-				static_cast<float>(-y >> LOG_PRECISION_BITS) + lift, static_cast<float>(z >> LOG_PRECISION_BITS) ) );
-		m = glm::rotate( m, ya, glm::vec3( 0, 1, 0 ) );
-		m = glm::rotate( m, xa, glm::vec3( 1, 0, 0 ) );
-		m = glm::rotate( m, za, glm::vec3( 0, 0, 1 ) );
+		glm::mat4 m = glm::translate( view, glm::vec3( car.x, car.y + lift, car.z ) );
+		m = glm::rotate( m, car.y_angle, glm::vec3( 0, 1, 0 ) );
+		m = glm::rotate( m, car.x_angle, glm::vec3( 1, 0, 0 ) );
+		m = glm::rotate( m, car.z_angle, glm::vec3( 0, 0, 1 ) );
 		glLoadMatrixf( glm::value_ptr( m ) );
 
 		const float w = CAR_WIDTH / 2, h = CAR_HEIGHT / 2, l = CAR_LENGTH / 2;

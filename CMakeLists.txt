@@ -142,6 +142,7 @@ else()
         $<IF:$<BOOL:${STUNT_SDL3}>,platform/window_sdl3.cpp,platform/window.cpp>
         platform/paths.cpp
         platform/timing.cpp
+        platform/frame_stats.cpp
         platform/input.cpp
         render/classic_renderer.cpp
         render/hires_renderer.cpp
@@ -154,6 +155,7 @@ else()
         platform/gamepad.h
         platform/paths.h
         platform/timing.h
+        platform/frame_stats.h
         platform/input.h
         platform/window.h
         render/IRenderer.h

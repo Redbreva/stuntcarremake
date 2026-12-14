@@ -12,6 +12,8 @@
 #include "Opponent_Behaviour.h"
 #include "core/GameState.h"
 
+#include <math.h>
+
 // Game variables shared between files
 extern GameModeType GameMode;
 extern long TrackID, bTrackDrawMode, NumTrackPieces, StartLinePiece;
@@ -62,6 +64,78 @@ const GameState &CurrentGameState( void )
 	state.race.end_time = gameEndTime;
 
 	return state;
+}
+
+// Larger changes than these in one step are not driving: the same limits as render/smooth.cpp
+#define CUT_DISTANCE	(732.0)				// drawing units
+#define CUT_ANGLE		(D3DX_PI / 3.0)
+
+static GameSteps steps;
+static long stepsStored = 0;				// 0 to 2
+static bool cutNext = false;				// the next step doesn't follow from the one before
+
+static double AngleChange( double from, double to )
+{
+	return remainder( to - from, 2.0 * D3DX_PI );
+}
+
+static double Radians( long angle )
+{
+	return angle * (2.0 * D3DX_PI) / MAX_ANGLE;
+}
+
+static bool IsCut( double dx, double dy, double dz, double dxa, double dya, double dza )
+{
+	return (dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) ||
+		   (fabs( dxa ) > CUT_ANGLE) || (fabs( dya ) > CUT_ANGLE) || (fabs( dza ) > CUT_ANGLE);
+}
+
+static bool CarCut( const CarView &from, const CarView &to )
+{
+	const double units = 1 << LOG_PRECISION;
+	return IsCut( (to.x - from.x) / units, (to.y - from.y) / units, (to.z - from.z) / units,
+				  AngleChange( Radians( from.x_angle ), Radians( to.x_angle ) ),
+				  AngleChange( Radians( from.y_angle ), Radians( to.y_angle ) ),
+				  AngleChange( Radians( from.z_angle ), Radians( to.z_angle ) ) );
+}
+
+static bool OpponentCut( const OpponentView &from, const OpponentView &to )
+{
+	const double units = 1 << LOG_PRECISION;
+	return IsCut( (to.x - from.x) / units, (to.y - from.y) / units, (to.z - from.z) / units,
+				  AngleChange( from.x_angle, to.x_angle ), AngleChange( from.y_angle, to.y_angle ),
+				  AngleChange( from.z_angle, to.z_angle ) );
+}
+
+const GameSteps &RecentGameSteps( void )
+{
+	return steps;
+}
+
+// Kept in step with SmoothTick (StuntCarRacer.cpp), which does the same for the classic renderer
+void RecordGameStep( bool moved, bool cut )
+{
+	if ((GameMode != GAME_IN_PROGRESS) && (GameMode != GAME_OVER))
+	{
+		stepsStored = 0;
+		steps.known = false;
+		return;
+	}
+
+	if (moved)
+	{
+		steps.previous = steps.latest;
+		steps.latest = CurrentGameState();
+		if (stepsStored < 2)
+			++stepsStored;
+		steps.known = (stepsStored == 2);
+		steps.player_cut = cutNext || CarCut( steps.previous.player.car, steps.latest.player.car );
+		steps.opponent_cut = OpponentCut( steps.previous.opponent, steps.latest.opponent );
+		cutNext = false;
+	}
+
+	if (cut)
+		cutNext = true;
 }
 
 const TRACK_PIECE *TrackPieces( long *count )

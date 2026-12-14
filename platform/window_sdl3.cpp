@@ -6,6 +6,7 @@
 #include "StuntCarRacer.h"	// BASE_WIDTH_WIDESCREEN, BASE_HEIGHT
 #include "stb_image.h"
 #include "platform/window.h"
+#include "platform/frame_stats.h"
 
 int GL_MSAA = 0;
 
@@ -17,6 +18,20 @@ static void SetAspect( bool wide )
 {
 	float aspect = wide ? (800.0f / 480.0f) : (4.0f / 3.0f);
 	SDL_SetWindowAspectRatio( window, aspect, aspect );
+}
+
+// The screen --display asks for; the main one if it wasn't given or there is no such screen
+static SDL_DisplayID ChosenDisplay( const WindowOptions &options )
+{
+	int count = 0;
+	SDL_DisplayID *displays = SDL_GetDisplays( &count );
+	SDL_DisplayID chosen = SDL_GetPrimaryDisplay();
+	if( options.display > count )
+		printf( "There is no screen %d; there are %d\n", options.display, count );
+	else if( displays && options.display > 0 )
+		chosen = displays[options.display - 1];
+	SDL_free( displays );
+	return chosen;
 }
 
 void PlatformCreateWindow( const char *title, const WindowOptions &options, int *width, int *height )
@@ -61,7 +76,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 			screenW = static_cast<int>(BASE_WIDTH_WIDESCREEN * options.scale);
 			screenH = static_cast<int>(BASE_HEIGHT * options.scale);
 		} else {
-			const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode( SDL_GetPrimaryDisplay() );
+			const SDL_DisplayMode *desktopMode = SDL_GetDesktopDisplayMode( ChosenDisplay( options ) );
 			if( desktopMode && desktopMode->w > 0 && desktopMode->h > 0 ) {
 				screenW = desktopMode->w / 2;
 				screenH = (screenW * 10) / 16;
@@ -85,6 +100,10 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	if( window == NULL ) {
 		printf( "Couldn't create Window (%dx%d): %s\n", screenW, screenH, SDL_GetError() );
 		exit( -2 );
+	}
+	if( options.display > 0 ) {
+		SDL_DisplayID display = ChosenDisplay( options );
+		SDL_SetWindowPosition( window, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
 	}
 	context = SDL_GL_CreateContext( window );
 	if( context == NULL ) {
@@ -129,7 +148,9 @@ void PlatformDrawableSize( int *width, int *height )
 
 void PlatformSwap()
 {
+	FrameStatsDraw();
 	SDL_GL_SwapWindow( window );
+	FrameStatsPicture();
 }
 
 bool PlatformIsFullscreen()
@@ -192,6 +213,11 @@ double PlatformRefreshPeriod()
 	if( mode && mode->refresh_rate > 0 )
 		return 1000.0 / static_cast<int>(mode->refresh_rate + 0.5f);
 	return 1000.0 / 60;
+}
+
+const char *PlatformDisplayName()
+{
+	return SDL_GetDisplayName( SDL_GetDisplayForWindow( window ) );
 }
 
 int PlatformGetSwapInterval()

@@ -3,6 +3,7 @@
 #include "StuntCarRacer.h"	// BASE_WIDTH_WIDESCREEN, BASE_HEIGHT
 #include "stb_image.h"
 #include "platform/window.h"
+#include "platform/frame_stats.h"
 #ifdef __APPLE__
 #include "platform/macos/window.h"
 #endif
@@ -14,6 +15,21 @@ static SDL_Window *window = NULL;
 static SDL_GLContext context = NULL;
 #else
 static SDL_Surface *screen = NULL;
+#endif
+
+#ifdef USE_SDL2
+// The screen --display asks for, as an SDL display index; the first if it wasn't given or there is no such screen
+static int ChosenDisplay( const WindowOptions &options )
+{
+	int count = SDL_GetNumVideoDisplays();
+	if (options.display < 1)
+		return 0;
+	if (options.display > count) {
+		printf("There is no screen %d; there are %d\n", options.display, count);
+		return 0;
+	}
+	return options.display - 1;
+}
 #endif
 
 void PlatformCreateWindow( const char *title, const WindowOptions &options, int *width, int *height )
@@ -116,7 +132,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 		} else {
 #ifdef USE_SDL2
 			SDL_DisplayMode desktopMode;
-			if(SDL_GetDesktopDisplayMode(0, &desktopMode) == 0 &&
+			if(SDL_GetDesktopDisplayMode(ChosenDisplay(options), &desktopMode) == 0 &&
 			   desktopMode.w > 0 && desktopMode.h > 0) {
 				screenW = desktopMode.w / 2;
 				screenH = (screenW * 10) / 16;
@@ -140,13 +156,14 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	}
 #endif
 #ifdef USE_SDL2
-	window = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, screenW, screenH, flags);
+	int windowPos = options.display > 0 ? SDL_WINDOWPOS_CENTERED_DISPLAY(ChosenDisplay(options)) : SDL_WINDOWPOS_UNDEFINED;
+	window = SDL_CreateWindow(title, windowPos, windowPos, screenW, screenH, flags);
 	if(window==NULL && GL_MSAA) {
 		// fallback to no MSAA
 		GL_MSAA=0;
 		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 0);
 		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 0);
-		window = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, screenW, screenH, flags);
+		window = SDL_CreateWindow(title, windowPos, windowPos, screenW, screenH, flags);
 	}
 	if(window==NULL) {
 		printf("Couldn't create Window (%dx%d): %s\n", screenW, screenH, SDL_GetError());
@@ -228,11 +245,13 @@ void PlatformDrawableSize( int *width, int *height )
 
 void PlatformSwap()
 {
+	FrameStatsDraw();
 #ifdef USE_SDL2
 	SDL_GL_SwapWindow( window );
 #else
 	SDL_GL_SwapBuffers();
 #endif
+	FrameStatsPicture();
 }
 
 #ifdef USE_SDL2
@@ -293,6 +312,12 @@ double PlatformRefreshPeriod()
 	if ((display >= 0) && (SDL_GetCurrentDisplayMode( display, &mode ) == 0) && (mode.refresh_rate > 0))
 		return 1000.0 / mode.refresh_rate;
 	return 1000.0 / 60;
+}
+
+const char *PlatformDisplayName()
+{
+	int display = SDL_GetWindowDisplayIndex( window );
+	return (display >= 0) ? SDL_GetDisplayName( display ) : NULL;
 }
 
 int PlatformGetSwapInterval()
