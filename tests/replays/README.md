@@ -14,6 +14,13 @@ track, every Super League track, Little Ramp a second time at 16000, and `std-1-
 label, and quits after the end-of-race screen. Recorded on Linux (the VM); the Mac gives the same checksums on every tick.
 Whether the cars collide depends on the random seed; the collision race took four recordings to get one that does.
 
+The checksums were made again on 2026-12-15 for the restart fixes (the car put back where it can carry on, and rescued from
+the gap of a jump). The driving is the same as before to the end in 13 of the 18 races; in the other 5 it is the same up to a
+rescue from a gap that didn't happen before. After that the recorded keys drive blind, which still tests the game.
+
+A 19th race, `std-4-big-ramp-gap-8000`, is for those fixes: too slow for the first jump on Big Ramp, so the car falls in the gap
+and must be put back before the ramp, three times.
+
 ## Running them
 
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac
@@ -27,7 +34,7 @@ A difference prints the first tick that differs. To see which variables changed,
 `--dump file` on the old and the new build and compare the two files: one line per tick, every variable by name.
 
 Run them before committing any change to the main loop, the game state or the renderer (`AGENTS.md`). Headless replays don't draw:
-all 18 take about 5 s on the M3 and 2 s on the VM.
+all of them take about 5 s on the M3 and 2 s on the VM.
 
 ## Making a new one
 
