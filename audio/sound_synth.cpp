@@ -29,6 +29,15 @@ const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 2.3f, 2.0f, 1.25f };
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
 
+// The opponent's engine. The game moves the opponent only about 8 times a second, so everything
+// about it is eased over longer than that, or it would be heard in steps (s).
+const float OPPONENT_EASE = 0.16f;
+// Its loudness falls to half at this distance and to nothing at the far one (m). Right beside
+// the player it is a little quieter than the player's own engine.
+const float OPPONENT_GAIN = 0.36f, OPPONENT_HALF = 22.0f, OPPONENT_FAR = 180.0f;
+// and the air takes the top off: the low-pass, close to and far off (Hz)
+const float OPPONENT_BRIGHT = 7000.0f, OPPONENT_DULL = 500.0f;
+
 float Ease( float now, float target, float dt )
 {
 	float t = target > now ? EASE_UP : EASE_DOWN;
@@ -52,12 +61,14 @@ float SoundSynth::Band::Step( float in )
 }
 
 SoundSynth::SoundSynth( float sampleRate )
-	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), engineLevel( 0.0f ), sinceLanding( 1.0f ),
+	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), opponent( sampleRate, 4001 ),
+	  engineLevel( 0.0f ), opponentLevel( 0.0f ), opponentMuffle( 0.0f ), sinceLanding( 1.0f ),
 	  skidWobble( 0 ), skidRough( 0 ), scrapeLp( 0 ), scrapeLp2( 0 ), sparkLp( 0 ), offLp1( 0 ), offLp2( 0 ),
 	  gravelLp( 0 ), windLp1( 0 ), windLp2( 0 )
 {
 	memset( &target, 0, sizeof(target) );
-	target.rpm = 850.0f;
+	target.rpm = target.opponentRpm = 850.0f;
+	target.opponentDistance = OPPONENT_FAR;
 	now = target;
 	for (int i = 0; i < VOICES; i++)
 		voices[i].active = false;
@@ -164,6 +175,44 @@ float SoundSynth::RenderVoice( Voice &v, float dt )
 	return out * v.strength * VOICE_GAIN[v.effect];
 }
 
+// The opponent's engine, added to out
+void SoundSynth::RenderOpponent( float *out, int count )
+{
+	enum { PART = 128 };
+	float part[PART];
+	for (int at = 0; at < count; at += PART)
+	{
+		int n = count - at < PART ? count - at : PART;
+		float before = opponentLevel;
+		float ease = 1.0f - expf( -n / rate / OPPONENT_EASE );
+		if (before < 0.0005f)
+			now.opponentDistance = target.opponentDistance;	// not heard yet: nothing to ease from
+		now.opponentRpm += (target.opponentRpm - now.opponentRpm) * ease;
+		now.opponentThrottle += (target.opponentThrottle - now.opponentThrottle) * ease;
+		now.opponentDistance += (target.opponentDistance - now.opponentDistance) * ease;
+
+		float d = now.opponentDistance, loud = 0.0f;
+		if (target.opponentOn && d < OPPONENT_FAR)
+			loud = OPPONENT_GAIN / (1.0f + d / OPPONENT_HALF) * (1.0f - d / OPPONENT_FAR);
+		opponentLevel += (loud - opponentLevel) * ease;
+		if (opponentLevel < 0.0005f && loud < 0.0005f)
+		{
+			opponentLevel = 0.0f;
+			continue;
+		}
+
+		memset( part, 0, sizeof(part) );
+		opponent.Set( now.opponentRpm, now.opponentThrottle );
+		opponent.Render( part, n );
+		float cut = 1.0f - expf( -2.0f * PI * (OPPONENT_DULL + (OPPONENT_BRIGHT - OPPONENT_DULL) / (1.0f + d / OPPONENT_HALF)) / rate );
+		for (int i = 0; i < n; i++)
+		{
+			opponentMuffle += (part[i] - opponentMuffle) * cut;
+			out[at + i] += opponentMuffle * (before + (opponentLevel - before) * (i + 1) / n);
+		}
+	}
+}
+
 void SoundSynth::Render( float *out, int count )
 {
 	const float dt = 1.0f / rate;
@@ -238,6 +287,7 @@ void SoundSynth::Render( float *out, int count )
 	float engineGain = 0.42f * engineLevel;
 	if (engineGain > 0.0005f)
 		engine.Render( out, count, engineGain );
+	RenderOpponent( out, count );
 
 	// a gentle limit, so a crash over the engine doesn't clip
 	for (int i = 0; i < count; i++)

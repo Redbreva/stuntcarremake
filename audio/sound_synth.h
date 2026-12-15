@@ -35,6 +35,10 @@ struct SoundScene
 	float scrape;				// the car scraping along the track's edge
 	float offRoad;				// the wheels running on the ground off the track
 	float speed;				// the car's speed, for the wind and how the scrapes sound
+	// the other car's engine, heard from this one
+	bool opponentOn;
+	float opponentRpm, opponentThrottle;
+	float opponentDistance;		// metres
 };
 
 class SoundSynth
@@ -65,9 +69,10 @@ private:
 
 	float rate;
 	uint32_t random;
-	EngineSynth engine;
+	EngineSynth engine, opponent;
 	SoundScene target, now;
-	float engineLevel;
+	float engineLevel, opponentLevel;
+	float opponentMuffle;		// the opponent's low-pass
 	float sinceLanding;		// s since the last landing
 	Voice voices[VOICES];
 
@@ -77,6 +82,7 @@ private:
 
 	float Noise( void );
 	float RenderVoice( Voice &v, float dt );
+	void RenderOpponent( float *out, int count );
 };
 
 #endif

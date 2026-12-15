@@ -26,6 +26,7 @@
 #include <AL/al.h>
 #include <AL/alc.h>
 #include "dxstdafx.h"
+#include "Opponent_Behaviour.h"
 #include "audio/IAudio.h"
 #include "audio/sound_synth.h"
 #include "core/GameState.h"
@@ -46,6 +47,10 @@ const float REVS_FULL = 4782.0f, RPM_IDLE = 850.0f, RPM_TOP = 6400.0f;
 const int HOLD_FRAMES = 2;
 // sideways speed (player_x_speed) where a skid starts to be heard, and where it is loudest
 const float SLIDE_START = 1800.0f, SLIDE_FULL = 7000.0f;
+// The opponent's revs are worked out from its speed as the game does the player's on the road
+// (UpdateEngineRevs). Each opponent's engine is tuned a little lower than the player's, so the two
+// can be told apart when the cars run together: by this much, and a little less for each in turn.
+const float OPPONENT_TUNE = 0.80f, OPPONENT_TUNE_STEP = 0.01f;
 // the speed bar's top
 const float SPEED_FULL = 160.0f;
 
@@ -188,6 +193,20 @@ struct HiresAudio : public IAudio
 		}
 	}
 
+	// The opponent's engine, as heard from the player's car
+	static void UpdateOpponent( const GameState &state, SoundScene *s )
+	{
+		const OpponentView &o = state.opponent;
+		const CarView &p = state.player.car;
+		s->opponentOn = s->engineOn && o.id != NO_OPPONENT;
+		float revs = static_cast<float>((labs( o.speed ) + 0x580) >> 3) / REVS_FULL;
+		s->opponentRpm = (RPM_IDLE + (RPM_TOP - RPM_IDLE) * (revs > 1.0f ? 1.0f : revs)) * (OPPONENT_TUNE + OPPONENT_TUNE_STEP * o.id);
+		s->opponentThrottle = o.accelerating ? 1.0f : 0.12f;
+		const double metre = 100.0 * (1 << LOG_PRECISION);		// a drawing unit is about a centimetre
+		double dx = (o.x - p.x) / metre, dy = (o.y - p.y) / metre, dz = (o.z - p.z) / metre;
+		s->opponentDistance = static_cast<float>( sqrt( dx*dx + dy*dy + dz*dz ) );
+	}
+
 	// Once a game frame (the engine's pitch is set every frame): what's going on now
 	void UpdateScene( void )
 	{
@@ -209,6 +228,7 @@ struct HiresAudio : public IAudio
 		if (offRoadFrames > 0) offRoadFrames--;
 		if (!s.engineOn)
 			s.skid = s.scrape = s.offRoad = s.speed = 0.0f;	// paused, or between races
+		UpdateOpponent( state, &s );
 		std::lock_guard<std::mutex> hold( lock );
 		scene = s;
 	}

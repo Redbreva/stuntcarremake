@@ -7,7 +7,7 @@
  */
 
 // Compiles Opponent_Behaviour.cpp unchanged, with a function after it that can read its
-// private variables for replay checksums (core/replay.h). Its calls to rand() go to stunt_rand().
+// private variables for replay checksums (core/replay.h) and the hi-res audio. Its calls to rand() go to stunt_rand().
 
 #include "dxstdafx.h"
 #include <stdlib.h>
@@ -16,6 +16,14 @@
 #define rand stunt_rand
 #include "../Opponent_Behaviour.cpp"
 #undef rand
+
+// For the hi-res audio: the opponent's forward speed, and how hard its engine pushes (negative:
+// braking; 0: in the air)
+void OpponentSoundValues( long *speed, long *acceleration )
+{
+	*speed = opponents_z_speed;
+	*acceleration = opponents_engine_z_acceleration;
+}
 
 void HashOpponentState( ReplayHash *hash )
 {
