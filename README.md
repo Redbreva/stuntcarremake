@@ -121,6 +121,8 @@ On Windows, macOS, Linux and the web:
 - Esc quits (not on the web)
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
 - Cmd+Return switches full screen on and off (macOS)
+- F4 changes the scenery on the horizon (classic picture only)
+- F9 and F10 make the game faster and slower, until you quit
 - F12 changes between the classic and the hi-res picture (SDL 3 builds, see
   "Hi-res version")
 

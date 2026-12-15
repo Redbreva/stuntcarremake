@@ -100,6 +100,10 @@ int g_screenWidth = BASE_WIDTH_WIDESCREEN;
 int g_screenHeight = BASE_HEIGHT;
 
 static long frameGap = DEFAULT_FRAME_GAP;
+#ifdef USE_GPU
+static bool hiResShown = false;				// the picture is the hi-res renderer's, not the classic one's
+static bool canSwitchRenderer = false;		// F12 changes between them
+#endif
 static bool bFrameMoved = FALSE;
 
 // Smooth drawing needs SDL2, to find the refresh rate and wait for the screen
@@ -1334,7 +1338,12 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
 	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
-	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 to adjust frame rate)" );
+#ifdef USE_GPU
+	if (canSwitchRenderer)
+		txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed, F12 for hi-res)" );
+	else
+#endif
+	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*6*textScale) );
 	txtHelper.DrawTextLine( L"Keyboard controls during game :-" );
@@ -2211,8 +2220,6 @@ void OnWindowResized( int width, int height );
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
 #ifdef USE_GPU
 static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has been used
-static bool hiResShown = false;		// which of the two renderer is
-static bool canSwitchRenderer = false;
 static bool switchRenderer = false;	// F12 pressed: change before the next picture
 #endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
@@ -2238,6 +2245,9 @@ bool GameKeyDown( UINT key, bool repeat )
 		break;
 
 	case SDLK_F4:
+#ifdef USE_GPU
+		if (hiResShown) break;	// it has only one countryside for each track
+#endif
 		NextSceneryType();
 		break;
 

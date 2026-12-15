@@ -1767,7 +1767,7 @@ struct GpuRenderer : public IRenderer
 				float y = static_cast<float>(static_cast<int>(H - 15 * 9 * textScale));
 				AddText( smallFont, x, y, YELLOW, "Selected track - %s.  Press 'S' to start game", name );
 				AddText( smallFont, x, y + line, YELLOW, "'M' for track menu, Escape to quit" );
-				AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F4 to change scenery, F9 / F10 to adjust frame rate)" );
+				AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F9 / F10 for game speed, F12 for classic)" );
 				y = static_cast<float>(static_cast<int>(H - 15 * 6 * textScale));
 				AddText( smallFont, x, y, YELLOW, "Keyboard controls during game :-" );
 				AddText( smallFont, x, y + line, YELLOW, "  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
