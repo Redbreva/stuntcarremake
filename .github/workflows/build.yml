@@ -49,6 +49,7 @@ jobs:
 
   macos:
     name: macOS
+    if: github.repository != 'Redbreva/stuntcarremake'  # built on a Mac before each push there
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

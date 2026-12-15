@@ -1,7 +1,8 @@
 # Replays the reference races in tests/replays on every push, headless, and fails if any
 # tick's game state differs from its recorded checksum: the proof that a change leaves the
-# game's behaviour exactly as it was. Linux and macOS, each on SDL 2 and on SDL 3; the SDL 1.2
-# build has no replay harness.
+# game's behaviour exactly as it was. Linux, on SDL 2 and on SDL 3; the SDL 1.2 build has no
+# replay harness. macOS isn't here: GitHub often has no Mac free, so the same replays are run
+# on a Mac before each push instead.
 
 name: Replays
 
@@ -39,24 +40,6 @@ jobs:
           ln -s "$PWD/Bitmap" "$PWD/Tracks" "$PWD/Sounds" "$PWD/DejaVuSans-Bold.ttf" build/
           tests/replays/run_replays.sh build/stuntcarracer
 
-  macos:
-    name: Replays on macOS
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install dependencies
-        run: brew install pkg-config sdl2 sdl2_ttf openal-soft glm
-
-      - name: Build
-        run: |
-          export PKG_CONFIG_PATH="$(brew --prefix openal-soft)/lib/pkgconfig"
-          cmake -S . -B build -DSTUNT_PLATFORM=MACOS -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j "$(sysctl -n hw.ncpu)"
-
-      - name: Replay the reference races
-        run: tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer
-
   linux-sdl3:
     name: Replays on Linux, SDL 3
     runs-on: ubuntu-26.04
@@ -83,21 +66,3 @@ jobs:
         run: |
           ln -s "$PWD/Bitmap" "$PWD/Tracks" "$PWD/Sounds" "$PWD/DejaVuSans-Bold.ttf" build/
           xvfb-run -a -s "-screen 0 1280x800x24" tests/replays/run_replays.sh build/stuntcarracer
-
-  macos-sdl3:
-    name: Replays on macOS, SDL 3
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install dependencies
-        run: brew install pkg-config sdl3 sdl3_ttf openal-soft glm
-
-      - name: Build
-        run: |
-          export PKG_CONFIG_PATH="$(brew --prefix openal-soft)/lib/pkgconfig"
-          cmake -S . -B build -DSTUNT_PLATFORM=MACOS -DSTUNT_SDL3=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build build -j "$(sysctl -n hw.ncpu)"
-
-      - name: Replay the reference races
-        run: tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer
