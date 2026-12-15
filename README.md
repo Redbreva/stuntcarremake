@@ -139,6 +139,30 @@ On Pandora:
 - (B) Brake
 - (R) Boost
 
+## Hi-res version
+
+An optional renderer with detailed cars, a 3D cockpit, scenery and shadows, and
+sounds made in code. The physics, the tracks and the opponents are the same. It
+needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
+the Windows or web builds. F5 shows the frame rate.
+
+On Linux:
+
+```sh
+cmake -S . -B build -DSTUNT_SDL3=ON
+cmake --build build -j
+cp build/stuntcarracer .
+./stuntcarracer --renderer=hires --audio=hires
+```
+
+On macOS, build with SDL 3 as described above, then:
+
+```sh
+open build/StuntCarRacer.app --args --renderer=hires --audio=hires
+```
+
+Without those two options the game looks and sounds as it always has.
+
 ## Smooth drawing
 
 The macOS and Linux SDL2 builds can draw at the screen's refresh rate instead
