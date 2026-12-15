@@ -746,6 +746,8 @@ void LoadTextures()
 }
 void CreateBuffers(IDirect3DDevice9 *pd3dDevice)
 {
+	InitAtlasCoord();	// the track keeps these: the classic renderer may only load its textures later (F12)
+
 	if (CreatePolygonVertexBuffer(pd3dDevice) != S_OK)
 		printf("Error creating PolygonVertexBuffer\n");
 	if (CreateTrackVertexBuffer(pd3dDevice) != S_OK)
@@ -2482,8 +2484,8 @@ void em_main_loop()
 #endif
 
 #ifdef USE_GPU
-// F12: change between the classic and the hi-res picture. Nothing of the game changes: both only draw
-// it. The one not shown is kept, so changing back is quick.
+// F12: change between the classic and the hi-res picture, and their sounds. Nothing of the game
+// changes: they only draw and play it. The ones not in use are kept, so changing back is quick.
 static void SwitchRenderer( void )
 {
 	switchRenderer = false;
@@ -2502,6 +2504,7 @@ static void SwitchRenderer( void )
 	int width, height;
 	PlatformDrawableSize( &width, &height );
 	renderer->Resize( width, height );	// the window may have changed since it was last shown
+	HearHiResAudio( hiResShown );
 }
 #endif
 
@@ -2818,6 +2821,12 @@ int main(int argc, const char** argv)
 	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
 #else
 	if (!audioName) audioName = "classic";
+#endif
+#ifdef USE_GPU
+	// F12 changes the sounds with the picture, if they go together to begin with
+	if (canSwitchRenderer && !strcmp(audioName, hiResShown ? "hires" : "classic"))
+		audio = CreateBothAudio( hiResShown );
+	else
 #endif
 	audio = CreateAudio( audioName );
 	if (!audio) {

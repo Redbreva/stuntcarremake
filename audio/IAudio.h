@@ -49,11 +49,18 @@ struct IAudio
 	virtual bool SetPosition( SoundId id, long position ) = 0;
 	virtual bool GetPosition( SoundId id, long *position ) = 0;
 
+	virtual void SetHeard( bool ) {}	// false: follow the game without a sound (CreateBothAudio)
+
 	virtual ~IAudio() {}
 };
 
 // The audio called name ("classic", "hires" or "silent"), or NULL if there isn't one
 IAudio *CreateAudio( const char *name );
+
+// "classic" and "hires" together, with one of them heard, so that the sounds can change during a
+// game. HearHiResAudio says which; without both it does nothing. NULL if this build has no "hires".
+IAudio *CreateBothAudio( bool hires );
+void HearHiResAudio( bool hires );
 
 // The audio the game plays through: a silent one until SetGameAudio is called
 IAudio *GameAudio( void );

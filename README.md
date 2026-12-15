@@ -168,10 +168,11 @@ open build/StuntCarRacer.app --args --renderer=hires --audio=hires
 Without those two options the game looks and sounds as it always has.
 
 F12 changes between the classic and the hi-res picture at any time, also during
-a race. Only the picture changes, not the sounds. For this, SDL 3 builds draw
-the classic picture with the GPU too when there is Vulkan or Metal;
-`--renderer=classic-gl` draws it with OpenGL as before, and F12 then does
-nothing. On a Mac keyboard F12 may need the fn key.
+a race. The sounds change with the picture, unless the game was started with the
+sounds of the other one. For this, SDL 3 builds draw the classic picture with
+the GPU too when there is Vulkan or Metal; `--renderer=classic-gl` draws it with
+OpenGL as before, and F12 then does nothing. On a Mac keyboard F12 may need the
+fn key.
 
 ## Smooth drawing
 

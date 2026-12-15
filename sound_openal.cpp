@@ -176,6 +176,7 @@ void sound_destroy( void )
 {
 	if(!sound_initialized)
 		return;
+	sound_initialized = 0;
 	ALCcontext * Context = alcGetCurrentContext();
 	ALCdevice * Device = alcGetContextsDevice(Context);
 	alcMakeContextCurrent(NULL);

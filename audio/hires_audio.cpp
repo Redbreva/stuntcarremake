@@ -79,13 +79,13 @@ struct HiresAudio : public IAudio
 
 	ALuint source, buffers[BUFFERS];
 	bool streaming;
-	std::atomic<bool> running;
+	std::atomic<bool> running, heard;
 	std::thread thread;
 	std::vector<short> recording;
 	const char *recordTo;
 
 	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ),
-		engineOn( false ), source( 0 ), streaming( false ), running( false ), recordTo( getenv( "STUNT_AUDIO_RECORD" ) )
+		engineOn( false ), source( 0 ), streaming( false ), running( false ), heard( true ), recordTo( getenv( "STUNT_AUDIO_RECORD" ) )
 	{
 		memset( &scene, 0, sizeof(scene) );
 		scene.rpm = RPM_IDLE;
@@ -165,6 +165,17 @@ struct HiresAudio : public IAudio
 		short pcm[BLOCK * 2];
 		while (running)
 		{
+			if (!heard)
+			{
+				// Make nothing until it's wanted again, and drop the knocks meanwhile
+				alSourcePause( source );
+				{
+					std::lock_guard<std::mutex> hold( lock );
+					triggerCount = 0;
+				}
+				std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
+				continue;
+			}
 			ALint done = 0;
 			alGetSourcei( source, AL_BUFFERS_PROCESSED, &done );
 			while (done-- > 0)
@@ -294,6 +305,8 @@ struct HiresAudio : public IAudio
 			volume[id] = millibels;
 		return true;
 	}
+
+	void SetHeard( bool hear ) { heard = hear; }
 
 	bool SetPan( SoundId, long ) { return true; }
 	bool SetPosition( SoundId, long ) { return true; }
