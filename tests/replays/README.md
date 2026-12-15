@@ -19,7 +19,7 @@ the gap of a jump). The driving is the same as before to the end in 13 of the 18
 rescue from a gap that didn't happen before. After that the recorded keys drive blind, which still tests the game.
 
 A 19th race, `std-4-big-ramp-gap-8000`, is for those fixes: too slow for the first jump on Big Ramp, so the car falls in the gap
-and must be put back before the ramp, three times.
+and must be put back before the ramp, then beyond the jump when it fails again.
 
 ## Running them
 
