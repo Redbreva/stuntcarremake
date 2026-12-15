@@ -15,6 +15,9 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 
 // The driving controls held now, as KEY_P1_ flags
 DWORD GamepadInput();
+
+// false: don't use the gamepads, for driving or in the menus. Used unless this is called.
+void GamepadUse( bool use );
 #endif
 
 #endif

@@ -31,6 +31,7 @@
 #include "render/gpu/cockpit_model.h"
 #include "render/gpu/model_loader.h"
 #include "render/gpu/scenery.h"
+#include "render/gpu/bbc_frame.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
@@ -1758,7 +1759,7 @@ struct GpuRenderer : public IRenderer
 					AddText( smallFont, x, y + line * (i + 1), YELLOW, "'%ld' -  %s", i + 1, track );
 				}
 				y = static_cast<float>(static_cast<int>(H - 15 * 8 * textScale));
-				AddText( smallFont, x, y, YELLOW, "Current track - %s.  Press 'S' to select, Escape to quit", name );
+				AddText( smallFont, x, y, YELLOW, "Current track - %s.  Press 'S' to select%s", name, FrameOn() ? "" : ", Escape to quit" );
 				AddText( smallFont, x, y + line, YELLOW, "'L' to switch Super League On/Off" );
 				break;
 			}
@@ -1766,13 +1767,16 @@ struct GpuRenderer : public IRenderer
 			{
 				float y = static_cast<float>(static_cast<int>(H - 15 * 9 * textScale));
 				AddText( smallFont, x, y, YELLOW, "Selected track - %s.  Press 'S' to start game", name );
-				AddText( smallFont, x, y + line, YELLOW, "'M' for track menu, Escape to quit" );
-				AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F9 / F10 for game speed, F12 for classic)" );
+				AddText( smallFont, x, y + line, YELLOW, "'M' for track menu%s", FrameOn() ? "" : ", Escape to quit" );
+				if (!FrameOn())		// its strip says what the function keys do
+					AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F9 / F10 for game speed, F12 for classic)" );
 				y = static_cast<float>(static_cast<int>(H - 15 * 6 * textScale));
 				AddText( smallFont, x, y, YELLOW, "Keyboard controls during game :-" );
-				AddText( smallFont, x, y + line, YELLOW, "  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
+				AddText( smallFont, x, y + line, YELLOW, "%s", FrameOn() ?
+						 "  Arrows left and right = Steer, Arrow Up = Accelerate, Arrow Down = Brake, Space = Boost" :
+						 "  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
 				AddText( smallFont, x, y + 2 * line, YELLOW, "  R = Point car in opposite direction, P = Pause, O = Unpause" );
-				AddText( smallFont, x, y + 3 * line, YELLOW, "  M = Back to track menu, Escape = Quit" );
+				AddText( smallFont, x, y + 3 * line, YELLOW, "  M = Back to track menu%s", FrameOn() ? "" : ", Escape = Quit" );
 				break;
 			}
 			default:	// GAME_IN_PROGRESS, GAME_OVER
@@ -1880,9 +1884,9 @@ struct GpuRenderer : public IRenderer
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 		if (!cmd)
 			return;
-		SDL_GPUTexture *target = NULL;
 		Uint32 w = 0, h = 0;
-		if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &target, &w, &h ) || !target)
+		SDL_GPUTexture *target = StartGpuPicture( cmd, &w, &h );
+		if (!target)
 		{
 			SDL_SubmitGPUCommandBuffer( cmd );		// the window is hidden or minimised
 			return;
@@ -2057,6 +2061,7 @@ struct GpuRenderer : public IRenderer
 		DrawSprites( cmd, pass, 0, screenSprites, width, height );
 		DrawText( cmd, pass, draws, textDraws, ON_SCREEN, width, height );
 		SDL_EndGPURenderPass( pass );
+		FinishGpuPicture( cmd );
 		SDL_SubmitGPUCommandBuffer( cmd );
 	}
 };

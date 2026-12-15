@@ -509,9 +509,9 @@ void ClassicGpuShow( void )
 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 	if (!cmd)
 		return;
-	SDL_GPUTexture *picture = NULL;
 	Uint32 w = 0, h = 0;
-	if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &picture, &w, &h ) || !picture)
+	SDL_GPUTexture *picture = StartGpuPicture( cmd, &w, &h );
+	if (!picture)
 	{
 		SDL_SubmitGPUCommandBuffer( cmd );		// the window is hidden or minimised
 		return;
@@ -565,5 +565,6 @@ void ClassicGpuShow( void )
 		DrawRange( cmd, pass, flat, draws.size(), false );
 		SDL_EndGPURenderPass( pass );
 	}
+	FinishGpuPicture( cmd );
 	SDL_SubmitGPUCommandBuffer( cmd );
 }

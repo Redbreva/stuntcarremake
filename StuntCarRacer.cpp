@@ -40,6 +40,7 @@
 #include "Atlas.h"
 #include "version.h"
 #include "render/smooth.h"
+#include "render/gpu/bbc_frame.h"
 #include "platform/gamepad.h"
 #ifdef linux
 #include "platform/paths.h"
@@ -1267,7 +1268,7 @@ static void HandleTrackMenu( CDXUTTextHelper &txtHelper )
 	// output instructions
 	const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*8*textScale) );
-	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select, Escape to quit", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
+	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select" STRING, (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)), FrameOn() ? L"" : L", Escape to quit" );
 	txtHelper.DrawTextLine( L"'L' to switch Super League On/Off");
 
 	return;
@@ -1337,11 +1338,12 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	float textScale = GetTextScale();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
-	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
+	txtHelper.DrawTextLine( FrameOn() ? L"'M' for track menu" : L"'M' for track menu, Escape to quit");
 #ifdef USE_GPU
-	if (canSwitchRenderer)
+	// The BBC-style frame's strip says what the function keys do
+	if (canSwitchRenderer && !FrameOn())
 		txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed, F12 for hi-res)" );
-	else
+	else if (!FrameOn())
 #endif
 	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
@@ -1350,10 +1352,13 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	#if defined(PANDORA) || defined(PYRA)
 	txtHelper.DrawTextLine( L"  DPad = Steer, (X) = Accelerate, (B) = Brake, (R) = Nitro" );
 	#else
-	txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
+	if (FrameOn())
+		txtHelper.DrawTextLine( L"  Arrows left and right = Steer, Arrow Up = Accelerate, Arrow Down = Brake, Space = Boost" );
+	else
+		txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
 	#endif
 	txtHelper.DrawTextLine( L"  R = Point car in opposite direction, P = Pause, O = Unpause" );
-	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Quit" );
+	txtHelper.DrawTextLine( FrameOn() ? L"  M = Back to track menu" : L"  M = Back to track menu, Escape = Quit" );
 
 	return;
 	}
@@ -2408,10 +2413,180 @@ void GameKeyUp( UINT key )
 	}
 }
 
+#ifdef USE_GPU
+// The function-key strip of the BBC-style frame (render/gpu/bbc_frame.h): what its keys say, and do.
+// The same keys as in the BBC games where this game has the same thing. With Shift, a function key
+// does what it did before there was a strip (GameKeyDown).
+
+static bool soundOn = true;				// F3
+static bool controlsPage = false;		// F6
+static GameModeType controlsPageMode;	// where it was opened: it closes when the game moves on
+static bool useJoystick = false;		// F8: the gamepad too, or the keys only
+
+// F9's speeds, as the ticks between two moves of the cars (frameGap): 100%, 120%, 150%, 200%, 50%, 75%
+static const long gameSpeeds[] = { DEFAULT_FRAME_GAP, 5, 4, 3, 12, 8 };
+#define NUM_GAME_SPEEDS		(sizeof(gameSpeeds) / sizeof(gameSpeeds[0]))
+
+// Where F8's setting is kept between games
+static FILE *OpenControlSetting( const char *mode )
+{
+	char *folder = SDL_GetPrefPath( "Redbreva", "StuntCarRacer" );
+	if (!folder)
+		return NULL;
+	char name[1024];
+	snprintf( name, sizeof(name), "%scontrol.txt", folder );
+	SDL_free( folder );
+	return fopen( name, mode );
+}
+
+static void UseJoystick( bool use )
+{
+	useJoystick = use;
+	GamepadUse( use );
+}
+
+static void ReadControlSetting( void )
+{
+	char word[20] = "";
+	FILE *file = OpenControlSetting( "r" );
+	if (file)
+	{
+		if (fscanf( file, "%19s", word ) != 1) word[0] = 0;
+		fclose( file );
+	}
+	UseJoystick( !strcmp( word, "joystick" ) );
+}
+
+static bool ControlsAllowed( void )
+{
+	return (GameMode == TRACK_MENU) || (GameMode == TRACK_PREVIEW) || ((GameMode == GAME_IN_PROGRESS) && bPaused);
+}
+
+bool FrameControlsShown( void )
+{
+	if (controlsPage && (!ControlsAllowed() || (GameMode != controlsPageMode)))
+		controlsPage = false;
+	return controlsPage;
+}
+
+static FrameKey MakeFrameKey( const char *title, const char *status, FrameKeyState state )
+{
+	FrameKey key = { title, status, state };
+	return key;
+}
+
+void GetFrameKeys( FrameKey keys[12] )
+{
+	static char speed[20];
+	const FrameKeyState normal = FRAME_KEY_NORMAL, on = FRAME_KEY_ON, dim = FRAME_KEY_DIM;
+	bool racing = (GameMode == GAME_IN_PROGRESS), controls = FrameControlsShown();
+	bool haveTrack = (TrackID != NO_TRACK);
+
+	switch (GameMode)
+	{
+	case TRACK_MENU:		keys[0] = MakeFrameKey( "SELECT", "", haveTrack ? normal : dim ); break;
+	case TRACK_PREVIEW:		keys[0] = MakeFrameKey( "PLAY", "", normal ); break;
+	case GAME_IN_PROGRESS:	keys[0] = MakeFrameKey( bPaused ? "RESUME" : "PLAYING", "", bPaused ? normal : on ); break;
+	default:				keys[0] = MakeFrameKey( "PLAY", "", dim ); break;
+	}
+	keys[1] = MakeFrameKey( "PAUSE", (racing && bPaused) ? "ON" : "", !racing ? dim : bPaused ? on : normal );
+	keys[2] = MakeFrameKey( "SOUND", soundOn ? "ON" : "OFF", normal );
+	keys[3] = MakeFrameKey( "SCENERY", "", hiResShown ? dim : normal );
+	keys[4] = MakeFrameKey( "FPS", bShowStats ? "ON" : "OFF", bShowStats ? on : normal );
+	keys[5] = MakeFrameKey( "CONTROLS", "", controls ? on : ControlsAllowed() ? normal : dim );
+	keys[6] = MakeFrameKey( "LEAGUE", bSuperLeague ? "SUPER" : "STANDARD", ((GameMode == TRACK_MENU) && haveTrack) ? normal : dim );
+	keys[7] = MakeFrameKey( "CONTROL", useJoystick ? "JOYSTICK" : "KEYS", ControlsAllowed() ? normal : dim );
+	snprintf( speed, sizeof(speed), "%ld%%", (DEFAULT_FRAME_GAP * 100 + frameGap / 2) / frameGap );
+	keys[8] = MakeFrameKey( "SPEED", speed, (frameGap == DEFAULT_FRAME_GAP) ? normal : on );
+	keys[9] = MakeFrameKey( "FULLSCRN", "", PlatformIsFullscreen() ? on : normal );
+	keys[10] = MakeFrameKey( "TRACKS", "", (GameMode == TRACK_MENU) ? dim : normal );
+	keys[11] = MakeFrameKey( "HI-RES", hiResShown ? "ON" : "OFF", !canSwitchRenderer ? dim : hiResShown ? on : normal );
+}
+
+void FrameKeyPressed( int key )
+{
+	switch (key)
+	{
+	case 1:		// select the track, start the race, or go on with it
+		bPaused = FALSE;
+		if (GameMode != GAME_IN_PROGRESS)
+		{
+			controlsPage = false;
+			GameKeyDown( SDLK_s, false );
+		}
+		break;
+
+	case 2:
+		bPaused = !bPaused;
+		break;
+
+	case 3:
+		soundOn = !soundOn;
+		sound_mute( !soundOn );
+		break;
+
+	case 6:
+		controlsPage = !controlsPage;
+		controlsPageMode = GameMode;
+		break;
+
+	case 7:
+		GameKeyDown( SDLK_l, false );
+		break;
+
+	case 8:
+		UseJoystick( !useJoystick );
+		if (ReplayMode != REPLAY_PLAY)
+		{
+			FILE *file = OpenControlSetting( "w" );
+			if (file)
+			{
+				fprintf( file, "%s\n", useJoystick ? "joystick" : "keys" );
+				fclose( file );
+			}
+		}
+		break;
+
+	case 9:
+	{
+		size_t i = 0;
+		while (i < NUM_GAME_SPEEDS && gameSpeeds[i] != frameGap) i++;
+		frameGap = gameSpeeds[(i + 1 < NUM_GAME_SPEEDS) ? i + 1 : 0];
+		break;
+	}
+
+	case 10:
+		PlatformToggleFullscreen();
+		break;
+
+	case 11:	// back to the tracks
+		bPaused = FALSE;
+		GameKeyDown( SDLK_m, false );
+		break;
+
+	default:	// F4, F5 and F12 are the game's own
+		GameKeyDown( SDLK_F1 + key - 1, false );
+		break;
+	}
+}
+#endif
+
 #ifdef USE_SDL2
+// The size of the game's picture in pixels: the window's, less the strip if there is one
+static void PictureSize( int *width, int *height )
+{
+	PlatformDrawableSize( width, height );
+#ifdef USE_GPU
+	FramePictureSize( width, height );
+#endif
+}
+
 // The window has a new size: the size in pixels to draw at
 void GameWindowResized( int drawable_width, int drawable_height )
 {
+#ifdef USE_GPU
+	FramePictureSize( &drawable_width, &drawable_height );
+#endif
 	renderer->Resize( drawable_width, drawable_height );
 }
 #endif
@@ -2426,7 +2601,7 @@ static void ApplyScreenSize( int width, int height )
 
 	int left = 0, bottom = 0;
 #ifdef __APPLE__
-	if( PlatformIsFullscreen() )
+	if( PlatformIsFullscreen() && !FrameOn() )	// the frame has its own shape
 	{
 		// Keep the window's aspect ratio in full screen, with black bars
 		float aspect = wideScreen ? (800.0f / 480.0f) : (4.0f / 3.0f);
@@ -2512,7 +2687,7 @@ static void SwitchRenderer( void )
 		renderer->Create();
 	}
 	int width, height;
-	PlatformDrawableSize( &width, &height );
+	PictureSize( &width, &height );
 	renderer->Resize( width, height );	// the window may have changed since it was last shown
 	HearHiResAudio( hiResShown );
 }
@@ -2674,6 +2849,9 @@ int main(int argc, const char** argv)
 #endif
 	const char *audioName = NULL;
 	bool modelViewer = false;
+#ifdef USE_GPU
+	bool frame = true;
+#endif
 
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "-f"))
@@ -2727,6 +2905,10 @@ int main(int argc, const char** argv)
 			rendererName = argv[i] + 11;
 		else if(!strcmp(argv[i], "--model-viewer"))
 			modelViewer = true;
+#ifdef USE_GPU
+		else if(!strcmp(argv[i], "--no-frame"))
+			frame = false;
+#endif
 		else if(!strncmp(argv[i], "--audio=", 8))
 			audioName = argv[i] + 8;
 		else if((!strcmp(argv[i], "-w") || !strcmp(argv[i], "--width")) && i+1 < argc) {
@@ -2760,6 +2942,7 @@ int main(int argc, const char** argv)
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, hires (F12 changes between them),\n");
 		printf("\t\t\t\tclassic-gl (always with OpenGL) or stub\n");
+		printf("\t--no-frame\t\tWithout the function-key strip (Escape quits)\n");
 		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
@@ -2788,6 +2971,11 @@ int main(int argc, const char** argv)
 #ifdef USE_GPU
 	hiResShown = !strcmp(rendererName, "hires");
 	canSwitchRenderer = !renderer->UsesOpenGL() && !headless && !modelViewer;
+	if (frame && !renderer->UsesOpenGL() && !modelViewer)
+	{
+		FrameTurnOn();
+		ReadControlSetting();
+	}
 #endif
 
 	wideScreen = 0;
@@ -2800,18 +2988,24 @@ int main(int argc, const char** argv)
 		if (!audioName) audioName = "silent";	// no sound
 	}
 #endif
-	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display, renderer->UsesOpenGL() };
+	WindowOptions windowOptions = { fullscreen, desktop, nomsaa, customWidth, customHeight, customScale, headless, display, renderer->UsesOpenGL(), FrameOn() };
 	int screenW, screenH;
 	PlatformCreateWindow( maintitle, windowOptions, &screenW, &screenH );
 	// Choose the logical layout from the window aspect ratio. The Windows build
 	// uses the same 3:2 threshold to select widescreen or standard layout.
 	wideScreen = (screenW * 2 >= screenH * 3);
+	if (FrameOn())
+		wideScreen = 1;		// its picture is always 800 by 480
 #ifdef __APPLE__
 	PlatformSetAspect( wideScreen != 0 );
 #endif
 
 	int drawableW, drawableH;
+#ifdef USE_SDL2
+	PictureSize( &drawableW, &drawableH );
+#else
 	PlatformDrawableSize( &drawableW, &drawableH );
+#endif
 	ApplyScreenSize(drawableW, drawableH);
 
 	printf("Display mode: %s, Scale: %.2f, Resolution: %dx%d\n",

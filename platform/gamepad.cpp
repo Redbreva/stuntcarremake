@@ -12,6 +12,7 @@
 #define TRIGGER_THRESHOLD	(30*128)
 
 static SDL_GameController *pad = NULL;
+static bool usePad = true;
 
 void GamepadInit()
 {
@@ -47,8 +48,15 @@ static void PressKey( SDL_Keycode key )
 	SDL_PushEvent( &event );
 }
 
+void GamepadUse( bool use )
+{
+	usePad = use;
+}
+
 static void MenuButton( int button, GameModeType gameMode, long trackID, bool paused )
 {
+	if( !usePad )
+		return;
 	switch( button )
 	{
 	case SDL_CONTROLLER_BUTTON_A:
@@ -143,7 +151,7 @@ static DWORD LiveGamepadInput()
 {
 	DWORD input = 0;
 
-	if( !pad )
+	if( !pad || !usePad )
 		return 0;
 
 	if( SDL_GameControllerGetAxis( pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT ) > TRIGGER_THRESHOLD )

@@ -172,6 +172,13 @@ bool sound_init( void )
 	return true;
 }
 
+// No sound at all, without stopping anything, or back to normal
+void sound_mute( bool mute )
+{
+	if(sound_initialized)
+		alListenerf(AL_GAIN, mute ? 0.0f : 0.5f);	// as sound_init sets it
+}
+
 void sound_destroy( void )
 {
 	if(!sound_initialized)

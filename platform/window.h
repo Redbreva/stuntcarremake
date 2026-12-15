@@ -14,6 +14,7 @@ struct WindowOptions
 	int display;		// --display: the screen to open on, 1 for the first; 0 if not given
 	bool opengl;		// the renderer draws with OpenGL; if not (SDL 3's GPU API), the OpenGL
 						// context the game still uses goes on a hidden window of its own
+	bool frame;			// with the BBC-style frame (render/gpu/bbc_frame.h): its shape and size
 };
 
 extern int GL_MSAA;		// set when the window has multisampling
@@ -56,7 +57,10 @@ void PlatformSetSwapInterval( int interval );
 // Let macOS keep the window's shape, when dragging its edges and zooming it
 void PlatformSetAspect( bool wide );
 
-// Cmd+Enter
+#endif
+
+#if defined(__APPLE__) || defined(USE_SDL3)
+// Cmd+Enter on the Mac, and the BBC-style frame's F10
 void PlatformToggleFullscreen();
 #endif
 

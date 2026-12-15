@@ -7,6 +7,7 @@
 #include "stb_image.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
+#include "render/gpu/bbc_frame.h"
 
 int GL_MSAA = 0;
 
@@ -16,9 +17,18 @@ static SDL_GLContext context = NULL;
 static int gpuSwapInterval = 0;		// the swap interval, when the window isn't OpenGL's
 static int lastWidth, lastHeight;	// the window size the last resize event gave
 
+static float WindowAspect( bool wide )
+{
+#ifdef USE_GPU
+	if( FrameOn() )
+		return FRAME_WIDTH / FRAME_HEIGHT;
+#endif
+	return wide ? (800.0f / 480.0f) : (4.0f / 3.0f);
+}
+
 static void SetAspect( bool wide )
 {
-	float aspect = wide ? (800.0f / 480.0f) : (4.0f / 3.0f);
+	float aspect = WindowAspect( wide );
 	SDL_SetWindowAspectRatio( window, aspect, aspect );
 }
 
@@ -65,6 +75,23 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	} else if( options.desktop || options.fullscreen ) {
 		screenW = options.width > 0 ? options.width : 640;
 		screenH = options.height > 0 ? options.height : 480;
+#ifdef USE_GPU
+	} else if( options.frame ) {
+		// As big as the BBC games' windows: up to 1.4 times the frame's own size, if the screen has room
+		float scale = options.scale;
+		if( options.width > 0 )
+			scale = options.width / FRAME_WIDTH;
+		else if( options.height > 0 )
+			scale = options.height / FRAME_HEIGHT;
+		else if( scale <= 0.0f ) {
+			SDL_Rect room;
+			scale = 1.0f;
+			if( SDL_GetDisplayUsableBounds( ChosenDisplay( options ), &room ) )
+				scale = SDL_min( 1.4f, SDL_min( room.w * 0.9f / FRAME_WIDTH, room.h * 0.9f / FRAME_HEIGHT ) );
+		}
+		screenW = static_cast<int>(FRAME_WIDTH * scale + 0.5f);
+		screenH = static_cast<int>(FRAME_HEIGHT * scale + 0.5f);
+#endif
 	} else {
 		// Match the Windows build: open at roughly half the desktop size,
 		// keeping the 16:10 aspect ratio. Custom dimensions/scale still win.
@@ -107,6 +134,10 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 		SDL_DisplayID display = ChosenDisplay( options );
 		SDL_SetWindowPosition( window, SDL_WINDOWPOS_CENTERED_DISPLAY( display ), SDL_WINDOWPOS_CENTERED_DISPLAY( display ) );
 	}
+#ifdef USE_GPU
+	if( options.frame )
+		SDL_SetWindowMinimumSize( window, 640, static_cast<int>(640 * FRAME_HEIGHT / FRAME_WIDTH + 0.5f) );
+#endif
 	// The game sets OpenGL state even when the renderer doesn't draw with it, so it always has a context
 	glWindow = window;
 	if( !options.opengl ) {
@@ -130,7 +161,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 			SDL_SetWindowFullscreenMode( window, &mode );
 		SDL_SetWindowFullscreen( window, true );
 		SDL_SyncWindow( window );
-		SDL_HideCursor();
+		if( !options.frame ) SDL_HideCursor();		// the frame's keys can be clicked
 	}
 	SDL_GetWindowSize( window, &screenW, &screenH );
 
@@ -204,7 +235,7 @@ void PlatformKeepAspect( int *width, int *height, bool wide )
 	return;			// macOS keeps the shape itself, also when zooming
 #endif
 
-	float targetAspect = wide ? (800.0f / 480.0f) : (4.0f / 3.0f);
+	float targetAspect = WindowAspect( wide );
 	float currentAspect = static_cast<float>(*width) / static_cast<float>(*height);
 
 	if( currentAspect > targetAspect )
@@ -265,6 +296,7 @@ void PlatformSetAspect( bool wide )
 {
 	SetAspect( wide );
 }
+#endif
 
 void PlatformToggleFullscreen()
 {
@@ -273,7 +305,6 @@ void PlatformToggleFullscreen()
 	SDL_SetWindowFullscreenMode( window, NULL );	// desktop full screen, as SDL 2's FULLSCREEN_DESKTOP
 	if( SDL_SetWindowFullscreen( window, !fullscreen ) ) {
 		if( fullscreen ) SDL_ShowCursor();
-		else SDL_HideCursor();
+		else if( !FrameOn() ) SDL_HideCursor();
 	}
 }
-#endif

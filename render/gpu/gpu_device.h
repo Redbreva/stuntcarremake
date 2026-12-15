@@ -25,4 +25,10 @@ void GiveBackGpuDevice( void );
 // Vsync as the game asks for it now (PlatformSetSwapInterval): call before each picture
 void ApplyGpuSwapInterval( void );
 
+// The texture to draw the next picture on, and its size: the window's own, or with the BBC-style frame
+// (render/gpu/bbc_frame.h) one of the frame's. NULL when the window is hidden or minimised. Then, when
+// the picture is drawn and before cmd is submitted, FinishGpuPicture.
+SDL_GPUTexture *StartGpuPicture( SDL_GPUCommandBuffer *cmd, Uint32 *width, Uint32 *height );
+void FinishGpuPicture( SDL_GPUCommandBuffer *cmd );
+
 #endif

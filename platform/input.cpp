@@ -7,6 +7,7 @@
 #include "platform/window.h"
 #include "platform/gamepad.h"
 #include "core/replay.h"
+#include "render/gpu/bbc_frame.h"
 
 // Game variables the gamepad and the window need
 extern GameModeType GameMode;
@@ -33,6 +34,9 @@ bool process_events()
 #ifdef USE_SDL2
 		if( !ReplayKeepEvent( event ) ) continue;
 		GamepadEvent( event, GameMode, TrackID, bPaused );
+#endif
+#ifdef USE_GPU
+		if( FrameEvent( event ) ) continue;		// the function-key strip's
 #endif
 		switch( event.type ) {
 		case SDL_KEYDOWN:

@@ -126,6 +126,29 @@ On Windows, macOS, Linux and the web:
 - F12 changes between the classic and the hi-res picture (SDL 3 builds, see
   "Hi-res version")
 
+### The function-key strip
+
+When the picture is drawn with Vulkan or Metal (SDL 3 builds, see "Hi-res
+version"), the window has a strip of function keys under it. They can be clicked
+too. A blue key is on, and a dim one can't be used just now.
+
+- F1 selects the track, starts the race, and goes on after a pause
+- F2 pauses and resumes
+- F3 turns the sound off and on
+- F4 changes the scenery (classic picture)
+- F5 shows the frame rate
+- F6 shows the controls
+- F7 changes between the standard and the super league (on the track menu)
+- F8 chooses the keys only, or the gamepad too. It starts with the keys only, and
+  remembers the choice
+- F9 changes the speed of the game: 100%, 120%, 150%, 200%, 50%, 75%
+- F10 switches full screen on and off
+- F11 goes back to the track menu
+- F12 changes between the classic and the hi-res picture
+
+Esc does nothing here: close the window or press Cmd+Q to quit. With Shift, a
+function key does what it does without the strip. `--no-frame` leaves the strip out.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

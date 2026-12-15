@@ -389,6 +389,7 @@ typedef struct IDirect3DTexture9 *LPDIRECT3DTEXTURE9, *PDIRECT3DTEXTURE9;
 // Generic Functions
 //
 bool sound_init( void );
+void sound_mute( bool mute );
 void sound_destroy( void );
 //
 // Listener
