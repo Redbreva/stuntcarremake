@@ -1268,7 +1268,7 @@ static void HandleTrackMenu( CDXUTTextHelper &txtHelper )
 	// output instructions
 	const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*8*textScale) );
-	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select" STRING, (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)), FrameOn() ? L"" : L", Escape to quit" );
+	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select, Escape to quit", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
 	txtHelper.DrawTextLine( L"'L' to switch Super League On/Off");
 
 	return;
@@ -1338,12 +1338,11 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	float textScale = GetTextScale();
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
-	txtHelper.DrawTextLine( FrameOn() ? L"'M' for track menu" : L"'M' for track menu, Escape to quit");
+	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
 #ifdef USE_GPU
-	// The BBC-style frame's strip says what the function keys do
-	if (canSwitchRenderer && !FrameOn())
+	if (canSwitchRenderer)
 		txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed, F12 for hi-res)" );
-	else if (!FrameOn())
+	else
 #endif
 	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
@@ -1352,13 +1351,10 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	#if defined(PANDORA) || defined(PYRA)
 	txtHelper.DrawTextLine( L"  DPad = Steer, (X) = Accelerate, (B) = Brake, (R) = Nitro" );
 	#else
-	if (FrameOn())
-		txtHelper.DrawTextLine( L"  Arrows left and right = Steer, Arrow Up = Accelerate, Arrow Down = Brake, Space = Boost" );
-	else
-		txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
+	txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
 	#endif
 	txtHelper.DrawTextLine( L"  R = Point car in opposite direction, P = Pause, O = Unpause" );
-	txtHelper.DrawTextLine( FrameOn() ? L"  M = Back to track menu" : L"  M = Back to track menu, Escape = Quit" );
+	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Quit" );
 
 	return;
 	}
@@ -1473,12 +1469,14 @@ void RenderText( double fTime )
 	switch (GameMode)
 		{
 		case TRACK_MENU:
-			HandleTrackMenu(txtHelper);
+			if (!FrameOn())		// the BBC-style frame has its own panels (GetFrameMenu)
+				HandleTrackMenu(txtHelper);
 			txtHelper.End();
 			break;
 
 		case TRACK_PREVIEW:
-			HandleTrackPreview(txtHelper);
+			if (!FrameOn())
+				HandleTrackPreview(txtHelper);
 			txtHelper.End();
 			break;
 
@@ -2467,6 +2465,16 @@ bool FrameControlsShown( void )
 	if (controlsPage && (!ControlsAllowed() || (GameMode != controlsPageMode)))
 		controlsPage = false;
 	return controlsPage;
+}
+
+void GetFrameMenu( FrameMenu *menu )
+{
+	menu->page = (GameMode == TRACK_MENU) ? FrameMenu::TRACKS : (GameMode == TRACK_PREVIEW) ? FrameMenu::PREVIEW : FrameMenu::NONE;
+	for (long i = 0; i < NUM_TRACKS; i++)
+		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
+	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
+	menu->superLeague = bSuperLeague;
+	menu->joystick = useJoystick;
 }
 
 static FrameKey MakeFrameKey( const char *title, const char *status, FrameKeyState state )

@@ -6,8 +6,8 @@
  * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
  */
 
-// See bbc_frame.h. The strip and the controls page are drawn into ordinary memory, and only again
-// when they change; the GPU then just copies them to the window with each picture.
+// See bbc_frame.h. The strip, the controls page and the menu's panels are drawn into ordinary memory,
+// and only again when they change; the GPU then just puts them in the window with each picture.
 
 #include "render/gpu/bbc_frame.h"
 #include <math.h>
@@ -16,6 +16,7 @@
 #include <map>
 #include <string>
 #include "platform/window.h"
+#include "render/gpu/gpu_shaders.h"
 
 namespace {
 
@@ -43,7 +44,10 @@ bool frameOn = false;
 Layout layout;
 SDL_GPUTexture *picture = NULL;			// what the renderer draws on
 int pictureWidth = 0, pictureHeight = 0;
-Panel strip = { NULL, 0, 0, "" }, page = { NULL, 0, 0, "" };
+Panel strip = { NULL, 0, 0, "" }, page = { NULL, 0, 0, "" }, panels = { NULL, 0, 0, "" };
+SDL_GPUGraphicsPipeline *blendPipeline = NULL;	// for panels, which the picture shows through
+SDL_GPUSampler *blendSampler = NULL;
+SDL_GPUBuffer *square = NULL;
 std::map<int, TTF_Font *> fonts;		// by size in pixels
 int hover = -1;							// the key under the mouse, 0 to 11, or -1
 
@@ -135,8 +139,8 @@ void CloseFonts( void )
 	fonts.clear();
 }
 
-// A rectangle with round corners (radius 0: square) and smooth edges
-void Fill( SDL_Surface *to, float x, float y, float w, float h, float radius, unsigned rgb )
+// A rectangle with round corners (radius 0: square) and smooth edges. alpha: how solid, 0 to 1
+void Fill( SDL_Surface *to, float x, float y, float w, float h, float radius, unsigned rgb, float alpha = 1.0f )
 {
 	int x1 = SDL_max( 0, static_cast<int>( floorf( x ) ) ), x2 = SDL_min( to->w, static_cast<int>( ceilf( x + w ) ) );
 	int y1 = SDL_max( 0, static_cast<int>( floorf( y ) ) ), y2 = SDL_min( to->h, static_cast<int>( ceilf( y + h ) ) );
@@ -149,17 +153,21 @@ void Fill( SDL_Surface *to, float x, float y, float w, float h, float radius, un
 			float dx = fabsf( px + 0.5f - (x + w / 2) ) - (w / 2 - radius);
 			float dy = fabsf( py + 0.5f - (y + h / 2) ) - (h / 2 - radius);
 			float outside = hypotf( SDL_max( dx, 0.0f ), SDL_max( dy, 0.0f ) ) + SDL_min( SDL_max( dx, dy ), 0.0f ) - radius;
-			float cover = SDL_clamp( 0.5f - outside, 0.0f, 1.0f );
+			float cover = SDL_clamp( 0.5f - outside, 0.0f, 1.0f ) * alpha;
+			if (cover <= 0)
+				continue;
+			float under = row[px * 4 + 3] / 255.0f * (1 - cover), total = cover + under;
 			for (int k = 0; k < 3; k++)
 			{
 				float colour = static_cast<float>( (rgb >> (16 - 8 * k)) & 255 );
-				row[px * 4 + k] = static_cast<Uint8>( row[px * 4 + k] * (1 - cover) + colour * cover + 0.5f );
+				row[px * 4 + k] = static_cast<Uint8>( (row[px * 4 + k] * under + colour * cover) / total + 0.5f );
 			}
+			row[px * 4 + 3] = static_cast<Uint8>( total * 255 + 0.5f );
 		}
 	}
 }
 
-// Text with its baseline at y. align: 0 from x, 0.5 centred on x
+// Text with its baseline at y. align: 0 from x, 0.5 centred on x, 1 up to x
 void Text( SDL_Surface *to, const char *text, float x, float baseline, float size, float align, unsigned rgb )
 {
 	TTF_Font *font = Font( size );
@@ -248,6 +256,143 @@ void DrawPage( SDL_Surface *to, const char *control )
 	Text( to, "PRESS F6 TO GO BACK", middle, 588 * s, 15 * s, 0.5f, 0x50D0F0 );
 }
 
+// The menu's panels. Places and sizes are in the frame's units.
+
+#define ARROW_LEFT		"\xE2\x86\x90"
+#define ARROW_UP		"\xE2\x86\x91"
+#define ARROW_RIGHT		"\xE2\x86\x92"
+#define ARROW_DOWN		"\xE2\x86\x93"
+
+void DrawPanel( SDL_Surface *to, float x, float y, float w, float h )
+{
+	float s = layout.scale;
+	Fill( to, x * s, y * s, w * s, h * s, 10 * s, 0x6E6252, 0.9f );
+	Fill( to, (x + 1.5f) * s, (y + 1.5f) * s, (w - 3) * s, (h - 3) * s, 8.5f * s, 0x0C0E14 );
+	// the picture shows through
+	for (int py = static_cast<int>(y * s); py < SDL_min( to->h, static_cast<int>((y + h) * s) + 1 ); py++)
+	{
+		Uint8 *row = static_cast<Uint8 *>(to->pixels) + py * to->pitch;
+		for (int px = static_cast<int>(x * s); px < SDL_min( to->w, static_cast<int>((x + w) * s) + 1 ); px++)
+			row[px * 4 + 3] = static_cast<Uint8>( row[px * 4 + 3] * 0.84f );
+	}
+}
+
+// A key with its name on it, 30 high; y is its middle. A name that begins with * is a button or stick
+// of the gamepad, which is dark with round ends. Returns where the next thing can go.
+float DrawKey( SDL_Surface *to, const char *name, float x, float y )
+{
+	float s = layout.scale, size = 16;
+	bool pad = name[0] == '*';
+	if (pad)
+		name++;
+	TTF_Font *font = Font( size * s );
+	int w = 0, h = 0;
+	if (font)
+		TTF_GetStringSize( font, name, 0, &w, &h );
+	float width = SDL_max( 32.0f, w / s + 18 );
+	if (pad)
+	{
+		Fill( to, x * s, (y - 15) * s, width * s, 30 * s, 15 * s, 0xC8C4B8 );
+		Fill( to, (x + 2) * s, (y - 13) * s, (width - 4) * s, 26 * s, 13 * s, 0x3A4252 );
+		Text( to, name, (x + width / 2) * s, (y + 5.5f) * s, size * s, 0.5f, 0xFFFFFF );
+	}
+	else
+	{
+		Fill( to, x * s, (y - 15) * s, width * s, 30 * s, 5 * s, 0x8E8A80 );
+		Fill( to, x * s, (y - 15) * s, width * s, 27 * s, 5 * s, 0xF2EEE2 );
+		Text( to, name, (x + width / 2) * s, (y + 4.5f) * s, size * s, 0.5f, 0x1C1A18 );
+	}
+	return x + width + 6;
+}
+
+// One or two keys and what they do, in a column that begins at x, with the words at words
+void DrawHint( SDL_Surface *to, const char *key, const char *key2, const char *text, float x, float words, float y )
+{
+	float s = layout.scale;
+	x = DrawKey( to, key, x, y );
+	if (key2[0])
+		DrawKey( to, key2, x, y );
+	Text( to, text, words * s, (y + 6.5f) * s, 19 * s, 0, 0xFFFFFF );
+}
+
+const char *LeagueName( const FrameMenu &menu )
+{
+	return menu.superLeague ? "SUPER LEAGUE" : "STANDARD LEAGUE";
+}
+
+void DrawTracks( SDL_Surface *to, const FrameMenu &menu )
+{
+	float s = layout.scale, x = 28, w = 356, h = 452, y = FRAME_PICTURE - 24 - h;
+	DrawPanel( to, x, y, w, h );
+	Text( to, "CHOOSE A TRACK", (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
+	Fill( to, (x + 22) * s, (y + 59) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
+	for (int i = 0; i < 8; i++)
+	{
+		float middle = y + 92 + i * 47;
+		char number[2] = { static_cast<char>('1' + i), 0 };
+		if (i == menu.track)
+			Fill( to, (x + 12) * s, (middle - 21) * s, (w - 24) * s, 42 * s, 6 * s, 0x2C84C8 );
+		DrawKey( to, number, x + 22, middle );
+		Text( to, menu.tracks[i], (x + 72) * s, (middle + 8) * s, 23 * s, 0, 0xFFFFFF );
+	}
+
+	// What's chosen, and what next
+	if (menu.track < 0)
+		return;
+	w = 400;
+	x = FRAME_WIDTH - 28 - w;
+	h = menu.joystick ? 232 : 192;
+	y = FRAME_PICTURE - 24 - h;
+	DrawPanel( to, x, y, w, h );
+	Text( to, menu.tracks[menu.track], (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
+	Text( to, LeagueName( menu ), (x + 22) * s, (y + 70) * s, 17 * s, 0, 0x50D0F0 );
+	Fill( to, (x + 22) * s, (y + 84) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
+	float row = y + 115;
+	if (menu.joystick)
+	{
+		DrawHint( to, "*D-PAD", "", "Choose a track", x + 22, x + 130, row );
+		row += 40;
+	}
+	DrawHint( to, "F1", menu.joystick ? "*A" : "S", "Select this track", x + 22, x + 130, row );
+	DrawHint( to, "F7", "L", "Change league", x + 22, x + 130, row + 40 );
+}
+
+void DrawPreview( SDL_Surface *to, const FrameMenu &menu )
+{
+	float s = layout.scale, x = 28, w = FRAME_WIDTH - 56, h = 228, y = FRAME_PICTURE - 20 - h;
+	DrawPanel( to, x, y, w, h );
+	Text( to, menu.track < 0 ? "" : menu.tracks[menu.track], (x + 22) * s, (y + 41) * s, 27 * s, 0, 0xFFD83C );
+	Text( to, LeagueName( menu ), (x + 324) * s, (y + 40) * s, 17 * s, 0, 0x50D0F0 );
+	float start = DrawKey( to, "F1", x + 628, y + 33 );
+	start = DrawKey( to, menu.joystick ? "*A" : "S", start, y + 33 );
+	Text( to, "START THE RACE", (start + 6) * s, (y + 40) * s, 20 * s, 0, 0xFFD83C );
+	Fill( to, (x + 22) * s, (y + 60) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
+
+	float left = x + 22, centre = x + 324, right = x + 628, row = y + 117;
+	Text( to, "DRIVING", left * s, (y + 87) * s, 16 * s, 0, 0x50D0F0 );
+	Text( to, "GAME", right * s, (y + 87) * s, 16 * s, 0, 0x50D0F0 );
+	if (menu.joystick)
+	{
+		DrawHint( to, "*LEFT STICK", "", "Steer", left, left + 142, row );
+		DrawHint( to, "*R TRIGGER", "", "Accelerate", left, left + 142, row + 39 );
+		DrawHint( to, "*L TRIGGER", "", "Brake", left, left + 142, row + 78 );
+		DrawHint( to, "*A", "", "Boost", centre, centre + 82, row );
+		DrawHint( to, "*START", "", "Pause and resume", right, right + 106, row );
+		DrawHint( to, "*BACK", "", "Track menu", right, right + 106, row + 39 );
+	}
+	else
+	{
+		DrawHint( to, ARROW_LEFT, ARROW_RIGHT, "Steer", left, left + 92, row );
+		DrawHint( to, ARROW_UP, "", "Accelerate", left, left + 92, row + 39 );
+		DrawHint( to, ARROW_DOWN, "", "Brake", left, left + 92, row + 78 );
+		DrawHint( to, "SPACE", "", "Boost", centre, centre + 82, row );
+		DrawHint( to, "F2", "", "Pause and resume", right, right + 106, row );
+		DrawHint( to, "F11", "M", "Track menu", right, right + 106, row + 39 );
+	}
+	DrawHint( to, "R", "", "Turn round", centre, centre + 82, row + 39 );
+	DrawHint( to, "F6", "", "All the controls", right, right + 106, row + 78 );
+}
+
 // The GPU's copy of a picture in memory, in a texture of the panel's own
 void Upload( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, Panel *panel, const SDL_Surface *from )
 {
@@ -307,7 +452,7 @@ SDL_Surface *Redraw( Panel *panel, const Rect &r, const std::string &shows )
 	SDL_Surface *surface = SDL_CreateSurface( r.w, r.h, SDL_PIXELFORMAT_RGBA32 );
 	if (surface)
 	{
-		memset( surface->pixels, 255, static_cast<size_t>(surface->pitch) * surface->h );
+		memset( surface->pixels, 0, static_cast<size_t>(surface->pitch) * surface->h );
 		panel->shows = shows;
 	}
 	return surface;
@@ -329,6 +474,102 @@ void Copy( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *from, int width, int heigh
 	blit.clear_color.a = 1.0f;
 	blit.filter = SDL_GPU_FILTER_NEAREST;		// the sizes are the same
 	SDL_BlitGPUTexture( cmd, &blit );
+}
+
+// What PutPanels needs: the text's shaders, and a square from 0 to 1 both as places and in the texture
+void PreparePanels( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd )
+{
+	if (blendPipeline)
+		return;
+	SDL_GPUShader *vs = CreateGpuShader( device, "text_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+	SDL_GPUShader *fs = CreateGpuShader( device, "text_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1 );
+	SDL_GPUVertexBufferDescription buffer;
+	SDL_zero( buffer );
+	buffer.pitch = 4 * sizeof(float);
+	buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+	SDL_GPUVertexAttribute attributes[2];
+	SDL_zero( attributes );
+	attributes[0].format = attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+	attributes[1].location = 1;
+	attributes[1].offset = 2 * sizeof(float);
+	SDL_GPUColorTargetDescription target;
+	SDL_zero( target );
+	target.format = SDL_GetGPUSwapchainTextureFormat( device, PlatformGPUWindow() );
+	target.blend_state.enable_blend = true;
+	target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+	target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+	target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+	target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+	target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+	target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+	SDL_GPUGraphicsPipelineCreateInfo info;
+	SDL_zero( info );
+	info.vertex_shader = vs;
+	info.fragment_shader = fs;
+	info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+	info.vertex_input_state.num_vertex_buffers = 1;
+	info.vertex_input_state.vertex_attributes = attributes;
+	info.vertex_input_state.num_vertex_attributes = 2;
+	info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+	info.target_info.color_target_descriptions = &target;
+	info.target_info.num_color_targets = 1;
+	if (vs && fs)
+		blendPipeline = SDL_CreateGPUGraphicsPipeline( device, &info );
+	if (vs) SDL_ReleaseGPUShader( device, vs );
+	if (fs) SDL_ReleaseGPUShader( device, fs );
+
+	SDL_GPUSamplerCreateInfo samplerInfo;
+	SDL_zero( samplerInfo );		// nearest: the sizes are the same
+	samplerInfo.address_mode_u = samplerInfo.address_mode_v = samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+	blendSampler = SDL_CreateGPUSampler( device, &samplerInfo );
+
+	static const float corners[16] = { 0, 0, 0, 0,  1, 0, 1, 0,  0, 1, 0, 1,  1, 1, 1, 1 };
+	SDL_GPUBufferCreateInfo bufferInfo;
+	SDL_zero( bufferInfo );
+	bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+	bufferInfo.size = sizeof(corners);
+	square = SDL_CreateGPUBuffer( device, &bufferInfo );
+	SDL_GPUTransferBufferCreateInfo transferInfo;
+	SDL_zero( transferInfo );
+	transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+	transferInfo.size = sizeof(corners);
+	SDL_GPUTransferBuffer *transfer = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+	void *to = transfer ? SDL_MapGPUTransferBuffer( device, transfer, false ) : NULL;
+	if (!blendPipeline || !blendSampler || !square || !to)
+	{
+		printf( "The menu can't be drawn: %s\n", SDL_GetError() );
+		exit( 1 );
+	}
+	memcpy( to, corners, sizeof(corners) );
+	SDL_UnmapGPUTransferBuffer( device, transfer );
+	SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+	SDL_GPUTransferBufferLocation from = { transfer, 0 };
+	SDL_GPUBufferRegion region = { square, 0, sizeof(corners) };
+	SDL_UploadToGPUBuffer( copy, &from, &region, false );
+	SDL_EndGPUCopyPass( copy );
+	SDL_ReleaseGPUTransferBuffer( device, transfer );
+}
+
+// Lay the panels over the picture
+void PutPanels( SDL_GPUCommandBuffer *cmd )
+{
+	static const float toClip[16] = { 2, 0, 0, 0,  0, -2, 0, 0,  0, 0, 1, 0,  -1, 1, 0, 1 };
+	static const float white[4] = { 1, 1, 1, 1 };
+	SDL_GPUColorTargetInfo target;
+	SDL_zero( target );
+	target.texture = picture;
+	target.load_op = SDL_GPU_LOADOP_LOAD;
+	target.store_op = SDL_GPU_STOREOP_STORE;
+	SDL_PushGPUVertexUniformData( cmd, 0, toClip, sizeof(toClip) );
+	SDL_PushGPUFragmentUniformData( cmd, 0, white, sizeof(white) );
+	SDL_GPURenderPass *pass = SDL_BeginGPURenderPass( cmd, &target, 1, NULL );
+	SDL_BindGPUGraphicsPipeline( pass, blendPipeline );
+	SDL_GPUBufferBinding vertices = { square, 0 };
+	SDL_BindGPUVertexBuffers( pass, 0, &vertices, 1 );
+	SDL_GPUTextureSamplerBinding texture = { panels.texture, blendSampler };
+	SDL_BindGPUFragmentSamplers( pass, 0, &texture, 1 );
+	SDL_DrawGPUPrimitives( pass, 4, 1, 0, 0 );
+	SDL_EndGPURenderPass( pass );
 }
 
 }
@@ -456,6 +697,25 @@ void FrameFinish( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
 		SDL_DestroySurface( surface );
 	}
 
+	FrameMenu menu;
+	GetFrameMenu( &menu );
+	if (!controls && menu.page != FrameMenu::NONE)
+	{
+		char now[40];
+		SDL_snprintf( now, sizeof(now), "%d %d %d %d", menu.page, menu.track, menu.superLeague, menu.joystick );
+		if ((surface = Redraw( &panels, layout.picture, now )))
+		{
+			if (menu.page == FrameMenu::TRACKS)
+				DrawTracks( surface, menu );
+			else
+				DrawPreview( surface, menu );
+			Upload( device, cmd, &panels, surface );
+			SDL_DestroySurface( surface );
+		}
+		PreparePanels( device, cmd );
+		PutPanels( cmd );
+	}
+
 	Copy( cmd, controls ? page.texture : picture, pictureWidth, pictureHeight, screen, layout.picture, true );
 	Copy( cmd, strip.texture, strip.width, strip.height, screen, layout.strip, false );
 }
@@ -465,6 +725,13 @@ void FrameDestroy( SDL_GPUDevice *device )
 	if (picture) SDL_ReleaseGPUTexture( device, picture );
 	if (strip.texture) SDL_ReleaseGPUTexture( device, strip.texture );
 	if (page.texture) SDL_ReleaseGPUTexture( device, page.texture );
-	picture = strip.texture = page.texture = NULL;
+	if (panels.texture) SDL_ReleaseGPUTexture( device, panels.texture );
+	picture = strip.texture = page.texture = panels.texture = NULL;
+	if (blendPipeline) SDL_ReleaseGPUGraphicsPipeline( device, blendPipeline );
+	if (blendSampler) SDL_ReleaseGPUSampler( device, blendSampler );
+	if (square) SDL_ReleaseGPUBuffer( device, square );
+	blendPipeline = NULL;
+	blendSampler = NULL;
+	square = NULL;
 	CloseFonts();
 }

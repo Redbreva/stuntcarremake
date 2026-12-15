@@ -60,6 +60,18 @@ void GetFrameKeys( FrameKey keys[12] );
 void FrameKeyPressed( int key );	// 1 to 12
 bool FrameControlsShown( void );	// the controls page, in place of the picture
 
+// The track menu and the track preview: panels over the picture, in place of the game's own text
+struct FrameMenu
+{
+	enum Page { NONE, TRACKS, PREVIEW } page;
+	char tracks[8][32];			// the names
+	int track;					// the one chosen, 0 to 7, or -1
+	bool superLeague;
+	bool joystick;				// F8: show the gamepad's buttons
+};
+
+void GetFrameMenu( FrameMenu *menu );
+
 #else
 
 #define FrameOn() (false)
