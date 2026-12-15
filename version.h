@@ -16,8 +16,8 @@
 #ifndef __VERSION_H_
 #define __VERSION_H_
 
-#define V_MAJOR 0
+#define V_MAJOR 1
 #define V_MINOR 0
-#define V_PATCH 3
+#define V_PATCH 0
 
 #endif
