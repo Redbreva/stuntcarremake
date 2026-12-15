@@ -25,11 +25,13 @@
 #include <chrono>
 #include <AL/al.h>
 #include <AL/alc.h>
+#include <AL/alext.h>
 #include "dxstdafx.h"
 #include "Opponent_Behaviour.h"
 #include "audio/IAudio.h"
 #include "audio/sound_synth.h"
 #include "core/GameState.h"
+#include "render/camera.h"
 
 bool sound_init( void );		// sound_openal.cpp: opens the device and the context
 void sound_destroy( void );
@@ -98,10 +100,11 @@ struct HiresAudio : public IAudio
 		alGenSources( 1, &source );
 		alGenBuffers( BUFFERS, buffers );
 		alSourcei( source, AL_SOURCE_RELATIVE, AL_TRUE );
-		alSourcef( source, AL_GAIN, 1.6f );		// the listener is at half (sound_init)
-		short silence[BLOCK] = { 0 };
+		alSourcef( source, AL_GAIN, 0.596f );	// and the listener is at half (sound_init)
+		PlayStraightThrough();
+		short silence[BLOCK * 2] = { 0 };
 		for (int i = 0; i < BUFFERS; i++)
-			alBufferData( buffers[i], AL_FORMAT_MONO16, silence, sizeof(silence), RATE );
+			alBufferData( buffers[i], AL_FORMAT_STEREO16, silence, sizeof(silence), RATE );
 		alSourceQueueBuffers( source, BUFFERS, buffers );
 		alSourcePlay( source );
 		if (alGetError() != AL_NO_ERROR)
@@ -111,6 +114,14 @@ struct HiresAudio : public IAudio
 		thread = std::thread( &HiresAudio::Stream, this );
 		printf( "Audio: hi-res (sounds made as they play)\n" );
 		return true;
+	}
+
+	// Each side to its own speaker, without OpenAL placing them round the listener. (With a mono
+	// device, or anything else without a left and right, it mixes them as it sees fit.)
+	void PlayStraightThrough( void )
+	{
+		if (alIsExtensionPresent( "AL_SOFT_direct_channels_remix" ))
+			alSourcei( source, AL_DIRECT_CHANNELS_SOFT, AL_REMIX_UNMATCHED_SOFT );
 	}
 
 	void Destroy( void )
@@ -137,8 +148,8 @@ struct HiresAudio : public IAudio
 		FILE *f = fopen( recordTo, "wb" );
 		if (!f)
 			return;
-		unsigned data = static_cast<unsigned>( recording.size() * 2 ), riff = 36 + data, fmt = 16, rate = RATE, byteRate = RATE * 2;
-		unsigned short pcmFormat = 1, channels = 1, align = 2, bits = 16;
+		unsigned data = static_cast<unsigned>( recording.size() * 2 ), riff = 36 + data, fmt = 16, rate = RATE, byteRate = RATE * 4;
+		unsigned short pcmFormat = 1, channels = 2, align = 4, bits = 16;
 		fwrite( "RIFF", 1, 4, f ); fwrite( &riff, 4, 1, f ); fwrite( "WAVEfmt ", 1, 8, f ); fwrite( &fmt, 4, 1, f );
 		fwrite( &pcmFormat, 2, 1, f ); fwrite( &channels, 2, 1, f ); fwrite( &rate, 4, 1, f ); fwrite( &byteRate, 4, 1, f );
 		fwrite( &align, 2, 1, f ); fwrite( &bits, 2, 1, f ); fwrite( "data", 1, 4, f ); fwrite( &data, 4, 1, f );
@@ -150,8 +161,8 @@ struct HiresAudio : public IAudio
 	// The sound thread: keeps OpenAL's queue full
 	void Stream( void )
 	{
-		float block[BLOCK];
-		short pcm[BLOCK];
+		float block[BLOCK * 2];
+		short pcm[BLOCK * 2];
 		while (running)
 		{
 			ALint done = 0;
@@ -168,11 +179,11 @@ struct HiresAudio : public IAudio
 					triggerCount = 0;
 				}
 				synth.Render( block, BLOCK );
-				for (int i = 0; i < BLOCK; i++)
+				for (int i = 0; i < BLOCK * 2; i++)
 					pcm[i] = static_cast<short>( block[i] * 32000.0f );
-				alBufferData( b, AL_FORMAT_MONO16, pcm, sizeof(pcm), RATE );
+				alBufferData( b, AL_FORMAT_STEREO16, pcm, sizeof(pcm), RATE );
 				if (recordTo)
-					recording.insert( recording.end(), pcm, pcm + BLOCK );
+					recording.insert( recording.end(), pcm, pcm + BLOCK * 2 );
 				alSourceQueueBuffers( source, 1, &b );
 			}
 			ALint state;
@@ -205,6 +216,12 @@ struct HiresAudio : public IAudio
 		const double metre = 100.0 * (1 << LOG_PRECISION);		// a drawing unit is about a centimetre
 		double dx = (o.x - p.x) / metre, dy = (o.y - p.y) / metre, dz = (o.z - p.z) / metre;
 		s->opponentDistance = static_cast<float>( sqrt( dx*dx + dy*dy + dz*dz ) );
+		// The side it is on in the picture (or would be, if it's behind), from the renderers' own
+		// view (their projection mirrors x, so the right is at -x). The metre added eases it through
+		// the middle when the cars are almost touching.
+		ScenePoses poses = PosesFor( state, 1.0 );
+		glm::vec3 seen( poses.view * glm::vec4( poses.opponent.x, poses.opponent.y, poses.opponent.z, 1.0f ) );
+		s->opponentSide = -seen.x / (glm::length( seen ) + 100.0f);
 	}
 
 	// Once a game frame (the engine's pitch is set every frame): what's going on now

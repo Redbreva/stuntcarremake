@@ -39,6 +39,7 @@ struct SoundScene
 	bool opponentOn;
 	float opponentRpm, opponentThrottle;
 	float opponentDistance;		// metres
+	float opponentSide;			// where it is: -1 to the left, 0 ahead or behind, 1 to the right
 };
 
 class SoundSynth
@@ -49,7 +50,8 @@ public:
 	void Trigger( SoundEffect effect, float strength );
 	void SetScene( const SoundScene &scene );
 
-	// The next count samples, mono, about -1 to 1, written to out
+	// The next count samples, stereo (left, right, left...: 2 * count values), about -1 to 1,
+	// written to out. Only the opponent is to one side: the rest is the player's own car.
 	void Render( float *out, int count );
 
 private:

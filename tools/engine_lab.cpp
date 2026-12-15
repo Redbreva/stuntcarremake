@@ -21,14 +21,14 @@
 #include "audio/engine_synth.h"
 #include "audio/sound_synth.h"
 
-static void WriteWav( const char *path, const std::vector<float> &s, int rate )
+static void WriteWav( const char *path, const std::vector<float> &s, int rate, int channels )
 {
 	FILE *f = fopen( path, "wb" );
 	if (!f) { perror( path ); return; }
-	uint32_t data = static_cast<uint32_t>( s.size() * 2 ), riff = 36 + data, fmt = 16, byteRate = rate * 2;
-	uint16_t pcm = 1, channels = 1, align = 2, bits = 16;
+	uint32_t data = static_cast<uint32_t>( s.size() * 2 ), riff = 36 + data, fmt = 16, byteRate = rate * 2 * channels;
+	uint16_t pcm = 1, channelCount = channels, align = 2 * channels, bits = 16;
 	fwrite( "RIFF", 1, 4, f ); fwrite( &riff, 4, 1, f ); fwrite( "WAVEfmt ", 1, 8, f );
-	fwrite( &fmt, 4, 1, f ); fwrite( &pcm, 2, 1, f ); fwrite( &channels, 2, 1, f );
+	fwrite( &fmt, 4, 1, f ); fwrite( &pcm, 2, 1, f ); fwrite( &channelCount, 2, 1, f );
 	uint32_t r = rate; fwrite( &r, 4, 1, f ); fwrite( &byteRate, 4, 1, f ); fwrite( &align, 2, 1, f ); fwrite( &bits, 2, 1, f );
 	fwrite( "data", 1, 4, f ); fwrite( &data, 4, 1, f );
 	for (size_t i = 0; i < s.size(); i++)
@@ -76,11 +76,11 @@ int main( int argc, char **argv )
 			}
 			synth.SetScene( scene );
 			size_t at = out.size();
-			out.resize( at + block, 0.0f );
+			out.resize( at + block * 2, 0.0f );
 			synth.Render( &out[at], block );
 		}
-		WriteWav( argv[1], out, rate );
-		printf( "Wrote %s: %.1f s\n", argv[1], out.size() / static_cast<float>(rate) );
+		WriteWav( argv[1], out, rate, 2 );
+		printf( "Wrote %s: %.1f s\n", argv[1], out.size() / 2 / static_cast<float>(rate) );
 		return 0;
 	}
 	if (!strcmp( run, "opponent" ))
@@ -101,16 +101,18 @@ int main( int argc, char **argv )
 				float apart = t < 8.0f ? 200.0f - 24.6f * t : (t < 12.0f ? 3.2f : 3.2f + 24.6f * (t - 12.0f));
 				scene.opponentOn = true;
 				scene.opponentDistance = apart;
+				// passing on the right the first time, on the left the second: the cars are 3 m apart sideways
+				scene.opponentSide = (step < 2000 ? 1.0f : -1.0f) * 3.0f / (apart + 1.0f);
 				scene.opponentRpm = (t < 8.0f ? 3900.0f : (t < 12.0f ? 3500.0f : 4100.0f)) * 0.86f;
 				scene.opponentThrottle = (t > 8.0f && t < 9.0f) ? 0.12f : 1.0f;
 			}
 			synth.SetScene( scene );
 			size_t at = out.size();
-			out.resize( at + block, 0.0f );
+			out.resize( at + block * 2, 0.0f );
 			synth.Render( &out[at], block );
 		}
-		WriteWav( argv[1], out, rate );
-		printf( "Wrote %s: %.1f s\n", argv[1], out.size() / static_cast<float>(rate) );
+		WriteWav( argv[1], out, rate, 2 );
+		printf( "Wrote %s: %.1f s\n", argv[1], out.size() / 2 / static_cast<float>(rate) );
 		return 0;
 	}
 	EngineSynth engine( static_cast<float>(rate) );
@@ -135,7 +137,7 @@ int main( int argc, char **argv )
 		out.resize( at + block, 0.0f );
 		engine.Render( &out[at], block, 0.5f );
 	}
-	WriteWav( argv[1], out, rate );
+	WriteWav( argv[1], out, rate, 1 );
 	printf( "Wrote %s: %.1f s\n", argv[1], out.size() / static_cast<float>(rate) );
 	return 0;
 }

@@ -37,6 +37,17 @@ const float OPPONENT_EASE = 0.16f;
 const float OPPONENT_GAIN = 0.36f, OPPONENT_HALF = 22.0f, OPPONENT_FAR = 180.0f;
 // and the air takes the top off: the low-pass, close to and far off (Hz)
 const float OPPONENT_BRIGHT = 7000.0f, OPPONENT_DULL = 500.0f;
+// How far to one side it goes when it is right beside the player: not all the way, as nothing
+// real is heard in one ear only
+const float OPPONENT_SIDE = 0.75f;
+
+// side: -1 to 1
+void Sides( float side, float *left, float *right )
+{
+	float angle = (side * OPPONENT_SIDE + 1.0f) * PI / 4.0f;
+	*left = cosf( angle ) * 1.41421356f;
+	*right = sinf( angle ) * 1.41421356f;
+}
 
 float Ease( float now, float target, float dt )
 {
@@ -175,7 +186,7 @@ float SoundSynth::RenderVoice( Voice &v, float dt )
 	return out * v.strength * VOICE_GAIN[v.effect];
 }
 
-// The opponent's engine, added to out
+// The opponent's engine, added to out (stereo)
 void SoundSynth::RenderOpponent( float *out, int count )
 {
 	enum { PART = 128 };
@@ -186,10 +197,15 @@ void SoundSynth::RenderOpponent( float *out, int count )
 		float before = opponentLevel;
 		float ease = 1.0f - expf( -n / rate / OPPONENT_EASE );
 		if (before < 0.0005f)
+		{
 			now.opponentDistance = target.opponentDistance;	// not heard yet: nothing to ease from
+			now.opponentSide = target.opponentSide;
+		}
 		now.opponentRpm += (target.opponentRpm - now.opponentRpm) * ease;
 		now.opponentThrottle += (target.opponentThrottle - now.opponentThrottle) * ease;
 		now.opponentDistance += (target.opponentDistance - now.opponentDistance) * ease;
+		float sideBefore = now.opponentSide;
+		now.opponentSide += (target.opponentSide - now.opponentSide) * ease;
 
 		float d = now.opponentDistance, loud = 0.0f;
 		if (target.opponentOn && d < OPPONENT_FAR)
@@ -205,10 +221,17 @@ void SoundSynth::RenderOpponent( float *out, int count )
 		opponent.Set( now.opponentRpm, now.opponentThrottle );
 		opponent.Render( part, n );
 		float cut = 1.0f - expf( -2.0f * PI * (OPPONENT_DULL + (OPPONENT_BRIGHT - OPPONENT_DULL) / (1.0f + d / OPPONENT_HALF)) / rate );
+		// equal power: as loud in all wherever it is, and 1 on each side in the middle
+		float left0, right0, left1, right1;
+		Sides( sideBefore, &left0, &right0 );
+		Sides( now.opponentSide, &left1, &right1 );
+		left0 *= before; right0 *= before; left1 *= opponentLevel; right1 *= opponentLevel;
 		for (int i = 0; i < n; i++)
 		{
 			opponentMuffle += (part[i] - opponentMuffle) * cut;
-			out[at + i] += opponentMuffle * (before + (opponentLevel - before) * (i + 1) / n);
+			float along = static_cast<float>(i + 1) / n;
+			out[(at + i) * 2] += opponentMuffle * (left0 + (left1 - left0) * along);
+			out[(at + i) * 2 + 1] += opponentMuffle * (right0 + (right1 - right0) * along);
 		}
 	}
 }
@@ -287,9 +310,13 @@ void SoundSynth::Render( float *out, int count )
 	float engineGain = 0.42f * engineLevel;
 	if (engineGain > 0.0005f)
 		engine.Render( out, count, engineGain );
+
+	// the same on both sides, and then the opponent on its own side
+	for (int i = count - 1; i >= 0; i--)
+		out[i * 2] = out[i * 2 + 1] = out[i];
 	RenderOpponent( out, count );
 
 	// a gentle limit, so a crash over the engine doesn't clip
-	for (int i = 0; i < count; i++)
+	for (int i = 0; i < count * 2; i++)
 		out[i] = tanhf( out[i] );
 }
