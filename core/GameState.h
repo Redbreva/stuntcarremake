@@ -30,6 +30,9 @@ struct OpponentView
 	long piece;							// track piece the opponent is on
 	long distance;						// as on the dashboard (CalculateOpponentsDistance)
 	bool behind;						// the opponent is behind the player
+	// for the hi-res audio
+	long speed;							// opponents_z_speed: its forward speed, in player_z_speed's units
+	bool accelerating;					// its engine is pushing it on (not braking, nor in the air)
 };
 
 struct CameraView

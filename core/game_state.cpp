@@ -30,6 +30,7 @@ extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
 void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
+void OpponentSoundValues( long *speed, long *acceleration );	// core/opponent_behaviour_unit.cpp
 
 const GameState &CurrentGameState( void )
 {
@@ -60,6 +61,9 @@ const GameState &CurrentGameState( void )
 	state.opponent.piece = opponents_current_piece;
 	state.opponent.distance = CalculateOpponentsDistance();
 	state.opponent.behind = opponent_behind_player;
+	long acceleration;
+	OpponentSoundValues( &state.opponent.speed, &acceleration );
+	state.opponent.accelerating = acceleration > 0;
 
 	state.race.mode = static_cast<int>(GameMode);
 	state.race.track = TrackID;
