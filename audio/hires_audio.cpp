@@ -1,0 +1,271 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Redbreva
+ *
+ * Part of Stunt Car Racer Remake, licensed under the GNU Lesser General
+ * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
+ */
+
+// The hi-res audio (--audio=hires): the game's sound calls, heard as made sounds instead of the
+// original samples (audio/sound_synth.h). The game still makes all its calls as before; this
+// reads them as events (a landing, a smash, the engine's pitch), and reads the game's state for
+// the rest (the revs, the throttle, a skid). It only reads: nothing here changes the game.
+//
+// The sound is made on its own thread and streamed to OpenAL, a few milliseconds at a time.
+// STUNT_AUDIO_RECORD=<file.wav> also writes what was played to a WAV file, for checking it.
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vector>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <chrono>
+#include <AL/al.h>
+#include <AL/alc.h>
+#include "dxstdafx.h"
+#include "audio/IAudio.h"
+#include "audio/sound_synth.h"
+#include "core/GameState.h"
+
+bool sound_init( void );		// sound_openal.cpp: opens the device and the context
+void sound_destroy( void );
+
+namespace {
+
+const int RATE = 44100;
+const int BLOCK = 512;				// samples per streamed buffer (12 ms)
+const int BUFFERS = 4;
+
+// The game's rev counter (engineRevs, 0 to 4782 at most) as an engine's revs per minute
+const float REVS_FULL = 4782.0f, RPM_IDLE = 850.0f, RPM_TOP = 6400.0f;
+// how long a sound the game repeats every frame (scraping, running off the track) lasts after its
+// last call, in the game's frames
+const int HOLD_FRAMES = 2;
+// sideways speed (player_x_speed) where a skid starts to be heard, and where it is loudest
+const float SLIDE_START = 1800.0f, SLIDE_FULL = 7000.0f;
+// the speed bar's top
+const float SPEED_FULL = 160.0f;
+
+bool IsEngine( SoundId id ) { return id >= SOUND_ENGINE_1 && id <= SOUND_ENGINE_8; }
+
+float VolumeToStrength( long millibels )
+{
+	return powf( 10.0f, static_cast<float>(millibels) / 2000.0f );
+}
+
+struct HiresAudio : public IAudio
+{
+	SoundSynth synth;
+	std::mutex lock;				// guards scene and the triggers between the game and the sound thread
+	SoundScene scene;
+	struct Trigger { SoundEffect effect; float strength; };
+	Trigger triggers[16];
+	int triggerCount;
+
+	// on the game's side only
+	long volume[SOUND_COUNT];
+	int scrapeFrames, offRoadFrames;
+	bool engineOn;
+
+	ALuint source, buffers[BUFFERS];
+	bool streaming;
+	std::atomic<bool> running;
+	std::thread thread;
+	std::vector<short> recording;
+	const char *recordTo;
+
+	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ),
+		engineOn( false ), source( 0 ), streaming( false ), running( false ), recordTo( getenv( "STUNT_AUDIO_RECORD" ) )
+	{
+		memset( &scene, 0, sizeof(scene) );
+		scene.rpm = RPM_IDLE;
+		for (int i = 0; i < SOUND_COUNT; i++)
+			volume[i] = 0;
+	}
+
+	bool Create( void )
+	{
+		if (!sound_init())
+			return false;
+		alGenSources( 1, &source );
+		alGenBuffers( BUFFERS, buffers );
+		alSourcei( source, AL_SOURCE_RELATIVE, AL_TRUE );
+		alSourcef( source, AL_GAIN, 1.6f );		// the listener is at half (sound_init)
+		short silence[BLOCK] = { 0 };
+		for (int i = 0; i < BUFFERS; i++)
+			alBufferData( buffers[i], AL_FORMAT_MONO16, silence, sizeof(silence), RATE );
+		alSourceQueueBuffers( source, BUFFERS, buffers );
+		alSourcePlay( source );
+		if (alGetError() != AL_NO_ERROR)
+			return false;
+		streaming = true;
+		running = true;
+		thread = std::thread( &HiresAudio::Stream, this );
+		printf( "Audio: hi-res (sounds made as they play)\n" );
+		return true;
+	}
+
+	void Destroy( void )
+	{
+		if (running)
+		{
+			running = false;
+			thread.join();
+		}
+		if (streaming)
+		{
+			alSourceStop( source );
+			alDeleteSources( 1, &source );
+			alDeleteBuffers( BUFFERS, buffers );
+			streaming = false;
+		}
+		sound_destroy();
+		if (recordTo)
+			WriteRecording();
+	}
+
+	void WriteRecording( void )
+	{
+		FILE *f = fopen( recordTo, "wb" );
+		if (!f)
+			return;
+		unsigned data = static_cast<unsigned>( recording.size() * 2 ), riff = 36 + data, fmt = 16, rate = RATE, byteRate = RATE * 2;
+		unsigned short pcmFormat = 1, channels = 1, align = 2, bits = 16;
+		fwrite( "RIFF", 1, 4, f ); fwrite( &riff, 4, 1, f ); fwrite( "WAVEfmt ", 1, 8, f ); fwrite( &fmt, 4, 1, f );
+		fwrite( &pcmFormat, 2, 1, f ); fwrite( &channels, 2, 1, f ); fwrite( &rate, 4, 1, f ); fwrite( &byteRate, 4, 1, f );
+		fwrite( &align, 2, 1, f ); fwrite( &bits, 2, 1, f ); fwrite( "data", 1, 4, f ); fwrite( &data, 4, 1, f );
+		fwrite( recording.data(), 2, recording.size(), f );
+		fclose( f );
+		printf( "Audio: recorded %s\n", recordTo );
+	}
+
+	// The sound thread: keeps OpenAL's queue full
+	void Stream( void )
+	{
+		float block[BLOCK];
+		short pcm[BLOCK];
+		while (running)
+		{
+			ALint done = 0;
+			alGetSourcei( source, AL_BUFFERS_PROCESSED, &done );
+			while (done-- > 0)
+			{
+				ALuint b;
+				alSourceUnqueueBuffers( source, 1, &b );
+				{
+					std::lock_guard<std::mutex> hold( lock );
+					synth.SetScene( scene );
+					for (int i = 0; i < triggerCount; i++)
+						synth.Trigger( triggers[i].effect, triggers[i].strength );
+					triggerCount = 0;
+				}
+				synth.Render( block, BLOCK );
+				for (int i = 0; i < BLOCK; i++)
+					pcm[i] = static_cast<short>( block[i] * 32000.0f );
+				alBufferData( b, AL_FORMAT_MONO16, pcm, sizeof(pcm), RATE );
+				if (recordTo)
+					recording.insert( recording.end(), pcm, pcm + BLOCK );
+				alSourceQueueBuffers( source, 1, &b );
+			}
+			ALint state;
+			alGetSourcei( source, AL_SOURCE_STATE, &state );
+			if (state != AL_PLAYING)
+				alSourcePlay( source );		// it ran dry: start again
+			std::this_thread::sleep_for( std::chrono::milliseconds( 3 ) );
+		}
+	}
+
+	void Fire( SoundEffect effect, float strength )
+	{
+		std::lock_guard<std::mutex> hold( lock );
+		if (triggerCount < 16)
+		{
+			Trigger t = { effect, strength };
+			triggers[triggerCount++] = t;
+		}
+	}
+
+	// Once a game frame (the engine's pitch is set every frame): what's going on now
+	void UpdateScene( void )
+	{
+		const GameState &state = CurrentGameState();
+		const PlayerView &p = state.player;
+		SoundScene s;
+		s.engineOn = engineOn && !state.race.paused;
+		float revs = static_cast<float>(p.revs) / REVS_FULL;
+		s.rpm = RPM_IDLE + (RPM_TOP - RPM_IDLE) * (revs > 1.0f ? 1.0f : revs);
+		s.throttle = (p.accelerating || p.boost_on) ? 1.0f : 0.12f;
+		float slide = fabsf( static_cast<float>(p.slide) );
+		s.skid = p.on_road ? (slide - SLIDE_START) / (SLIDE_FULL - SLIDE_START) : 0.0f;
+		s.skid = s.skid < 0.0f ? 0.0f : (s.skid > 1.0f ? 1.0f : s.skid);
+		s.speed = static_cast<float>(p.speed) / SPEED_FULL;
+		s.speed = s.speed > 1.0f ? 1.0f : s.speed;
+		s.scrape = scrapeFrames > 0 ? 0.5f + 0.5f * s.speed : 0.0f;
+		s.offRoad = offRoadFrames > 0 ? 0.4f + 0.6f * s.speed : 0.0f;
+		if (scrapeFrames > 0) scrapeFrames--;
+		if (offRoadFrames > 0) offRoadFrames--;
+		if (!s.engineOn)
+			s.skid = s.scrape = s.offRoad = s.speed = 0.0f;	// paused, or between races
+		std::lock_guard<std::mutex> hold( lock );
+		scene = s;
+	}
+
+	bool Load( SoundId id, const void *, long ) { return id > SOUND_NONE && id < SOUND_COUNT; }
+	void Unload( SoundId ) {}
+
+	bool Play( SoundId id, bool )
+	{
+		switch (id)
+		{
+		case SOUND_GROUNDED: Fire( EFFECT_LANDING, VolumeToStrength( volume[id] ) ); break;
+		case SOUND_SMASH:    Fire( EFFECT_SMASH, 1.0f ); break;
+		case SOUND_CREAK:    Fire( EFFECT_CREAK, VolumeToStrength( volume[id] ) ); break;
+		case SOUND_HITCAR:   Fire( EFFECT_HIT_CAR, 1.0f ); break;
+		case SOUND_WRECK:    scrapeFrames = HOLD_FRAMES; break;		// sparks: scraping along the edge
+		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
+		default:
+			if (IsEngine( id ))
+				engineOn = true;
+			break;
+		}
+		return true;
+	}
+
+	bool Stop( SoundId id )
+	{
+		if (IsEngine( id ))
+		{
+			engineOn = false;		// started again straight away when the game only changes sample
+			UpdateScene();
+		}
+		return true;
+	}
+
+	bool SetFrequency( SoundId id, long )
+	{
+		if (IsEngine( id ))
+			UpdateScene();
+		return true;
+	}
+
+	bool SetVolume( SoundId id, long millibels )
+	{
+		if (id > SOUND_NONE && id < SOUND_COUNT)
+			volume[id] = millibels;
+		return true;
+	}
+
+	bool SetPan( SoundId, long ) { return true; }
+	bool SetPosition( SoundId, long ) { return true; }
+	bool GetPosition( SoundId, long *position ) { *position = 0; return true; }
+};
+
+}
+
+IAudio *CreateHiresAudio( void )
+{
+	return new HiresAudio();
+}

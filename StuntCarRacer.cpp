@@ -2713,7 +2713,7 @@ int main(int argc, const char** argv)
 		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
-		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, or silent\n");
+		printf("\t--audio=<name>\t\tWhat plays the sounds: classic, hires (made as they play), or silent\n");
 		printf("\t--record <file>\t\tRecord the keys of this game (SDL2)\n");
 		printf("\t--replay <file>\t\tPlay a recording back (SDL2)\n");
 		printf("\t--headless\t\tWith --replay: hidden window, no sound, as fast as possible\n");
@@ -2769,7 +2769,11 @@ int main(int argc, const char** argv)
 	// Disable texture mapping by default (only DrawTrack() enables it)
 	pd3dDevice.SetTextureStageState( 0, D3DTSS_COLOROP, D3DTOP_DISABLE );
 
+#ifdef STUNT_DEFAULT_AUDIO
+	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
+#else
 	if (!audioName) audioName = "classic";
+#endif
 	audio = CreateAudio( audioName );
 	if (!audio) {
 		printf("Unknown audio \"%s\"\n", audioName);

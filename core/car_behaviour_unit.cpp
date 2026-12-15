@@ -24,6 +24,16 @@ long PlayerSteering( void )
 	return left_right_value;
 }
 
+// For the hi-res audio: the engine's revs, the car's sideways speed, whether it is on the road,
+// and whether the accelerator is down
+void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accel )
+{
+	*revs = engineRevs;
+	*slide = player_x_speed;
+	*onRoad = touching_road;
+	*accel = accelerate;
+}
+
 // The variables checked by reference/fidelity-check/shim.c, in the same order
 void HashCarState( ReplayHash *hash )
 {
