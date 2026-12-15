@@ -6,7 +6,7 @@
  * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
  */
 
-// The hi-res renderer's shaders (shaders/, compiled by tools/build_shaders.sh), for SDL's GPU API.
+// The GPU renderers' shaders (shaders/, compiled by tools/build_shaders.sh), for SDL's GPU API.
 
 #ifndef _GPU_SHADERS_H_
 #define _GPU_SHADERS_H_

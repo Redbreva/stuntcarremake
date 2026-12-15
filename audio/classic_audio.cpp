@@ -31,15 +31,19 @@ long sound_get_position( sound_source_t * s );
 
 namespace {
 
+const long SILENT = -10000;		// DirectSound's lowest volume
+
 struct ClassicAudio : public IAudio
 {
 	sound_buffer_t *buffers[SOUND_COUNT];
 	sound_source_t *sources[SOUND_COUNT];
+	long volumes[SOUND_COUNT];		// as the game set them
+	bool heard;
 
-	ClassicAudio()
+	ClassicAudio() : heard( true )
 	{
 		for (int i = 0; i < SOUND_COUNT; i++)
-			buffers[i] = NULL, sources[i] = NULL;
+			buffers[i] = NULL, sources[i] = NULL, volumes[i] = 0;
 	}
 
 	static bool Valid( SoundId id ) { return id > SOUND_NONE && id < SOUND_COUNT; }
@@ -55,6 +59,9 @@ struct ClassicAudio : public IAudio
 		Unload( id );
 		buffers[id] = sound_load( const_cast<void *>(pcm), static_cast<int>(bytes), 8, 0, 1, 11025 );
 		sources[id] = sound_source( buffers[id] );
+		volumes[id] = 0;
+		if (!heard && sources[id])
+			sound_volume( sources[id], SILENT );
 		return true;
 	}
 
@@ -103,8 +110,18 @@ struct ClassicAudio : public IAudio
 		sound_source_t *s = Source( id );
 		if (!s)
 			return false;
-		sound_volume( s, millibels );
+		volumes[id] = millibels;
+		sound_volume( s, heard ? millibels : SILENT );
 		return true;
+	}
+
+	// Not heard, everything plays on at no volume
+	void SetHeard( bool hear )
+	{
+		heard = hear;
+		for (int i = 0; i < SOUND_COUNT; i++)
+			if (sources[i])
+				sound_volume( sources[i], heard ? volumes[i] : SILENT );
 	}
 
 	bool SetPan( SoundId id, long pan )

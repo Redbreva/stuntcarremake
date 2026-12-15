@@ -121,6 +121,10 @@ On Windows, macOS, Linux and the web:
 - Esc quits (not on the web)
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
 - Cmd+Return switches full screen on and off (macOS)
+- F4 changes the scenery on the horizon (classic picture only)
+- F9 and F10 make the game faster and slower, until you quit
+- F12 changes between the classic and the hi-res picture (SDL 3 builds, see
+  "Hi-res version")
 
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
@@ -164,6 +168,13 @@ open build/StuntCarRacer.app --args --renderer=hires --audio=hires
 ```
 
 Without those two options the game looks and sounds as it always has.
+
+F12 changes between the classic and the hi-res picture at any time, also during
+a race. The sounds change with the picture, unless the game was started with the
+sounds of the other one. For this, SDL 3 builds draw the classic picture with
+the GPU too when there is Vulkan or Metal; `--renderer=classic-gl` draws it with
+OpenGL as before, and F12 then does nothing. On a Mac keyboard F12 may need the
+fn key.
 
 ## Smooth drawing
 

@@ -34,6 +34,41 @@ struct SilentAudio : public IAudio
 	bool GetPosition( SoundId, long *position ) { *position = 0; return true; }
 };
 
+#ifdef USE_HIRES_AUDIO
+// Both get every call, so the one not heard is always ready. They share OpenAL's device and
+// context (sound_init opens them once, and the first Destroy closes them).
+struct BothAudio : public IAudio
+{
+	IAudio *classic, *hires;
+	bool hiresHeard;
+
+	BothAudio( bool hear ) : classic( CreateClassicAudio() ), hires( CreateHiresAudio() ) { Hear( hear ); }
+	~BothAudio() { delete classic; delete hires; }
+
+	void Hear( bool hear )
+	{
+		hiresHeard = hear;
+		classic->SetHeard( !hear );
+		hires->SetHeard( hear );
+	}
+	bool Result( bool c, bool h ) { return hiresHeard ? h : c; }
+
+	bool Create( void ) { bool h = hires->Create(), c = classic->Create(); return Result( c, h ); }
+	void Destroy( void ) { hires->Destroy(); classic->Destroy(); }		// hires first: its thread uses the context
+	bool Load( SoundId id, const void *pcm, long bytes ) { bool c = classic->Load( id, pcm, bytes ), h = hires->Load( id, pcm, bytes ); return Result( c, h ); }
+	void Unload( SoundId id ) { classic->Unload( id ); hires->Unload( id ); }
+	bool Play( SoundId id, bool looping ) { bool c = classic->Play( id, looping ), h = hires->Play( id, looping ); return Result( c, h ); }
+	bool Stop( SoundId id ) { bool c = classic->Stop( id ), h = hires->Stop( id ); return Result( c, h ); }
+	bool SetFrequency( SoundId id, long hz ) { bool c = classic->SetFrequency( id, hz ), h = hires->SetFrequency( id, hz ); return Result( c, h ); }
+	bool SetVolume( SoundId id, long millibels ) { bool c = classic->SetVolume( id, millibels ), h = hires->SetVolume( id, millibels ); return Result( c, h ); }
+	bool SetPan( SoundId id, long pan ) { bool c = classic->SetPan( id, pan ), h = hires->SetPan( id, pan ); return Result( c, h ); }
+	bool SetPosition( SoundId id, long position ) { bool c = classic->SetPosition( id, position ), h = hires->SetPosition( id, position ); return Result( c, h ); }
+	bool GetPosition( SoundId id, long *position ) { return classic->GetPosition( id, position ) || hires->GetPosition( id, position ); }	// hires has none of its own
+};
+
+BothAudio *both = NULL;
+#endif
+
 SilentAudio silent;
 IAudio *current = &silent;
 
@@ -50,6 +85,24 @@ IAudio *CreateAudio( const char *name )
 	if (!strcmp( name, "silent" ))
 		return new SilentAudio();
 	return NULL;
+}
+
+IAudio *CreateBothAudio( bool hires )
+{
+#ifdef USE_HIRES_AUDIO
+	both = new BothAudio( hires );
+	return both;
+#else
+	return NULL;
+#endif
+}
+
+void HearHiResAudio( bool hires )
+{
+#ifdef USE_HIRES_AUDIO
+	if (both)
+		both->Hear( hires );
+#endif
 }
 
 IAudio *GameAudio( void )

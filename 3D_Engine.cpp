@@ -26,6 +26,9 @@
 
 #include "StuntCarRacer.h"
 #include "3D_Engine.h"
+#ifdef linux
+#include "render/gpu/classic_gpu.h"
+#endif
 
 /*	===== */
 /*	Debug */
@@ -1101,13 +1104,18 @@ void DrawFilledRectangle( long x1, long y1, long x2, long y2, DWORD colour )
 	glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 	glDisableClientState(GL_VERTEX_ARRAY);
 #else
+	float vtx[4*2] = {
+		(float)x1, (float)y1,
+		(float)x1, (float)y2,
+		(float)x2, (float)y2,
+		(float)x2, (float)y1
+	};
 	glColor4ubv((GLubyte*)&colour);
-	glBegin(GL_TRIANGLE_FAN);
-		glVertex2i(x1, y1);
-		glVertex2i(x1, y2);
-		glVertex2i(x2, y2);
-		glVertex2i(x2, y1);
-	glEnd();
+	glDisableClientState(GL_COLOR_ARRAY);
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glVertexPointer(2, GL_FLOAT, 0, vtx);
+	ClassicDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+	glDisableClientState(GL_VERTEX_ARRAY);
 #endif
 #else
 HRESULT hr;

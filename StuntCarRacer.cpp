@@ -100,6 +100,10 @@ int g_screenWidth = BASE_WIDTH_WIDESCREEN;
 int g_screenHeight = BASE_HEIGHT;
 
 static long frameGap = DEFAULT_FRAME_GAP;
+#ifdef USE_GPU
+static bool hiResShown = false;				// the picture is the hi-res renderer's, not the classic one's
+static bool canSwitchRenderer = false;		// F12 changes between them
+#endif
 static bool bFrameMoved = FALSE;
 
 // Smooth drawing needs SDL2, to find the refresh rate and wait for the screen
@@ -746,6 +750,8 @@ void LoadTextures()
 }
 void CreateBuffers(IDirect3DDevice9 *pd3dDevice)
 {
+	InitAtlasCoord();	// the track keeps these: the classic renderer may only load its textures later (F12)
+
 	if (CreatePolygonVertexBuffer(pd3dDevice) != S_OK)
 		printf("Error creating PolygonVertexBuffer\n");
 	if (CreateTrackVertexBuffer(pd3dDevice) != S_OK)
@@ -1332,7 +1338,12 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
 	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
-	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 to adjust frame rate)" );
+#ifdef USE_GPU
+	if (canSwitchRenderer)
+		txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed, F12 for hi-res)" );
+	else
+#endif
+	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*6*textScale) );
 	txtHelper.DrawTextLine( L"Keyboard controls during game :-" );
@@ -2207,6 +2218,10 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 
 void OnWindowResized( int width, int height );
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
+#ifdef USE_GPU
+static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has been used
+static bool switchRenderer = false;	// F12 pressed: change before the next picture
+#endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
 IDirect3DDevice9 pd3dDevice;
@@ -2230,6 +2245,9 @@ bool GameKeyDown( UINT key, bool repeat )
 		break;
 
 	case SDLK_F4:
+#ifdef USE_GPU
+		if (hiResShown) break;	// it has only one countryside for each track
+#endif
 		NextSceneryType();
 		break;
 
@@ -2257,6 +2275,12 @@ bool GameKeyDown( UINT key, bool repeat )
 	case SDLK_F10:
 		frameGap++;
 		break;
+
+#ifdef USE_GPU
+	case SDLK_F12:
+		if (!repeat) switchRenderer = !switchRenderer;
+		break;
+#endif
 
 #if defined(DEBUG) || defined(_DEBUG)
 	case SDLK_BACK:
@@ -2466,6 +2490,31 @@ void em_main_loop()
 		PlatformDelay(timetowait);
 
 	fLastTime = fTime;
+}
+#endif
+
+#ifdef USE_GPU
+// F12: change between the classic and the hi-res picture, and their sounds. Nothing of the game
+// changes: they only draw and play it. The ones not in use are kept, so changing back is quick.
+static void SwitchRenderer( void )
+{
+	switchRenderer = false;
+	if (!canSwitchRenderer)
+		return;
+
+	IRenderer *shown = renderer;
+	renderer = otherRenderer;
+	otherRenderer = shown;
+	hiResShown = !hiResShown;
+	if (!renderer)
+	{
+		renderer = CreateRenderer( hiResShown ? "hires" : "classic" );
+		renderer->Create();
+	}
+	int width, height;
+	PlatformDrawableSize( &width, &height );
+	renderer->Resize( width, height );	// the window may have changed since it was last shown
+	HearHiResAudio( hiResShown );
 }
 #endif
 
@@ -2709,7 +2758,8 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
-		printf("\t--renderer=<name>\tWhat draws the game: classic, hires or stub\n");
+		printf("\t--renderer=<name>\tWhat draws the game: classic, hires (F12 changes between them),\n");
+		printf("\t\t\t\tclassic-gl (always with OpenGL) or stub\n");
 		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
@@ -2726,11 +2776,19 @@ int main(int argc, const char** argv)
 		exit(0);
 	}
 
+#ifdef USE_GPU
+	if (headless && !strcmp(rendererName, "classic"))
+		rendererName = "classic-gl";	// nothing is drawn, so don't ask for a GPU
+#endif
 	renderer = CreateRenderer( rendererName );
 	if (!renderer) {
 		printf("Unknown renderer \"%s\"\n", rendererName);
 		exit(1);
 	}
+#ifdef USE_GPU
+	hiResShown = !strcmp(rendererName, "hires");
+	canSwitchRenderer = !renderer->UsesOpenGL() && !headless && !modelViewer;
+#endif
 
 	wideScreen = 0;
 #ifdef USE_SDL2
@@ -2773,6 +2831,12 @@ int main(int argc, const char** argv)
 	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
 #else
 	if (!audioName) audioName = "classic";
+#endif
+#ifdef USE_GPU
+	// F12 changes the sounds with the picture, if they go together to begin with
+	if (canSwitchRenderer && !strcmp(audioName, hiResShown ? "hires" : "classic"))
+		audio = CreateBothAudio( hiResShown );
+	else
 #endif
 	audio = CreateAudio( audioName );
 	if (!audio) {
@@ -2817,6 +2881,10 @@ int main(int argc, const char** argv)
 	}
 #endif
     while( run ) {
+#ifdef USE_GPU
+		if (switchRenderer)
+			SwitchRenderer();
+#endif
 #ifdef SMOOTH_DRAWING
 		if (SmoothDrawingWanted())
 		{
@@ -2846,6 +2914,13 @@ int main(int argc, const char** argv)
 
 	renderer->Destroy();
 	delete renderer;
+#ifdef USE_GPU
+	if (otherRenderer)
+	{
+		otherRenderer->Destroy();
+		delete otherRenderer;
+	}
+#endif
 
 	audio->Destroy();
 	SetGameAudio( NULL );
