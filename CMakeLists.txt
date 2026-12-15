@@ -309,6 +309,10 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/scenery.h
                 render/gpu/third_party/cgltf.cpp
                 render/gpu/third_party/cgltf.h
+                render/gpu/gpu_device.cpp
+                render/gpu/gpu_device.h
+                render/gpu/classic_gpu.cpp
+                render/gpu/classic_gpu.h
                 render/gpu/gpu_shaders.cpp
                 render/gpu/gpu_shaders.h
                 render/gpu/shaders_generated.h)

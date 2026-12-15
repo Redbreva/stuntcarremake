@@ -17,6 +17,7 @@
 #include "dx_linux.h"
 #include "core/replay.h"
 #include "audio/IAudio.h"
+#include "render/gpu/classic_gpu.h"
 // use a light version of stb_image
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -44,7 +45,10 @@ static const char* filename[] = {
 
 void IDirect3DTexture9::LoadTexture(const char* name) 
 {
-	if (texID) glDeleteTextures(1, &texID);
+	if (texID) {
+		ClassicTextureChanged(texID);
+		glDeleteTextures(1, &texID);
+	}
 	glGenTextures(1, &texID);
 	int x,y,n;
 	unsigned char *img = stbi_load(BitMapRessourceName(name), &x, &y, &n, 0);
@@ -664,7 +668,7 @@ HRESULT IDirect3DDevice9::DrawPrimitive(D3DPRIMITIVETYPE PrimitiveType,UINT Star
 
 	if(transf) ActivateWorldMatrix();
 	
-	glDrawArrays(mode, StartVertex, prim1[PrimitiveType-1]*PrimitiveCount+prim2[PrimitiveType-1]);
+	ClassicDrawArrays(mode, StartVertex, prim1[PrimitiveType-1]*PrimitiveCount+prim2[PrimitiveType-1]);
 
 	if(transf) DeactivateWorldMatrix();
 	return S_OK;
@@ -868,6 +872,7 @@ CDXUTTextHelper::CDXUTTextHelper(TTF_Font* font, GLuint sprite, int size) :
 
 CDXUTTextHelper::~CDXUTTextHelper()
 {
+	ClassicTextureChanged(m_texture);
 	glDeleteTextures(1, &m_texture);
 }
 
@@ -887,21 +892,30 @@ void CDXUTTextHelper::DrawTextLine(const wchar_t* line)
 
 	glBindTexture(GL_TEXTURE_2D, m_texture);
 	glColor4fv(m_forecol);
-	glBegin(GL_QUADS);
+	struct { float s, t, x, y; } corners[4];
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glDisableClientState(GL_COLOR_ARRAY);
+	glVertexPointer(2, GL_FLOAT, sizeof(corners[0]), &corners[0].x);
+	glTexCoordPointer(2, GL_FLOAT, sizeof(corners[0]), &corners[0].s);
 	char ch;
 	int i=0;
 	float posx = m_posx;
 	while((ch=line[i]))
 	{
 		float col = ch%16, lin = ch/16;
-		glTexCoord2f((col*m_fontsize+0)*m_inv,(lin*m_fontsize+0)*m_inv); glVertex2f(posx, m_posy);
-		glTexCoord2f((col*m_fontsize+m_as[ch])*m_inv,(lin*m_fontsize+0)*m_inv); glVertex2f(posx+m_as[ch], m_posy);
-		glTexCoord2f((col*m_fontsize+m_as[ch])*m_inv,(lin*m_fontsize+m_fontsize-1)*m_inv); glVertex2f(posx+m_as[ch], m_posy + m_fontsize);
-		glTexCoord2f((col*m_fontsize+0)*m_inv,(lin*m_fontsize+m_fontsize-1)*m_inv); glVertex2f(posx, m_posy + m_fontsize);
+		float left = (col*m_fontsize+0)*m_inv, right = (col*m_fontsize+m_as[ch])*m_inv;
+		float top = (lin*m_fontsize+0)*m_inv, bottom = (lin*m_fontsize+m_fontsize-1)*m_inv;
+		corners[0] = { left, top, posx, (float)m_posy };
+		corners[1] = { right, top, posx+m_as[ch], (float)m_posy };
+		corners[2] = { right, bottom, posx+m_as[ch], (float)(m_posy + m_fontsize) };
+		corners[3] = { left, bottom, posx, (float)(m_posy + m_fontsize) };
+		ClassicDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 		posx+=m_as[ch];
 		i++;
 	}
-	glEnd();
+	glDisableClientState(GL_VERTEX_ARRAY);
+	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	m_posy += m_size;
 

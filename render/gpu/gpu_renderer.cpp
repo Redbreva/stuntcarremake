@@ -26,6 +26,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include "render/IRenderer.h"
 #include "render/camera.h"
+#include "render/gpu/gpu_device.h"
 #include "render/gpu/car_model.h"
 #include "render/gpu/cockpit_model.h"
 #include "render/gpu/model_loader.h"
@@ -380,7 +381,6 @@ struct GpuRenderer : public IRenderer
 	SpriteVertex sprites[MAX_SPRITE_VERTICES];
 	Uint32 spriteCount;
 	int width, height;
-	int swapInterval;						// the one the swapchain has
 	bool reloadModels;						// F8: load Models/*.glb again before the next picture
 	bool modelViewer;						// --model-viewer: the car on a turntable, not the game
 
@@ -391,7 +391,7 @@ struct GpuRenderer : public IRenderer
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
-		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ), swapInterval( -1 ),
+		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ),
 		reloadModels( false ), modelViewer( false )
 	{
 		FontLines noFont;
@@ -422,18 +422,8 @@ struct GpuRenderer : public IRenderer
 	bool Create( void )
 	{
 		window = PlatformGPUWindow();
-		device = SDL_CreateGPUDevice( GpuShaderFormats(), false, NULL );
-		if (!window || !device || !SDL_ClaimWindowForGPUDevice( device, window ))
-		{
-			printf( "The hi-res renderer can't use the GPU: %s\n", SDL_GetError() );
-			exit( 1 );
-		}
+		device = GetGpuDevice();
 		printf( "Hi-res renderer: %s\n", SDL_GetGPUDeviceDriver( device ) );
-		// One picture at a time: starting the next one waits until the last is on the screen, as an
-		// OpenGL swap does. The main loop's pacing expects that (StuntCarRacer.cpp, SmoothPass: a
-		// picture that returns early is followed by a sleep, which can miss a refresh), and it keeps
-		// the delay between the controls and the screen short.
-		SDL_SetGPUAllowedFramesInFlight( device, 1 );
 
 		ChooseFormats();
 		if (!CreateTextPipeline() || !CreateSolidPipelines() || !CreateShadows() || !CreateModelPipelines())
@@ -498,9 +488,8 @@ struct GpuRenderer : public IRenderer
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
 		if (msaaTexture) SDL_ReleaseGPUTexture( device, msaaTexture );
-		SDL_ReleaseWindowFromGPUDevice( device, window );
-		SDL_DestroyGPUDevice( device );
 		device = NULL;
+		GiveBackGpuDevice();
 	}
 
 	void Resize( int w, int h )
@@ -1228,21 +1217,6 @@ struct GpuRenderer : public IRenderer
 		SDL_EndGPURenderPass( pass );
 	}
 
-	// Vsync as the game asks for it (SmoothPass turns it on during a race)
-	void ApplySwapInterval( void )
-	{
-		int wanted = PlatformGetSwapInterval() ? 1 : 0;
-		if (wanted == swapInterval)
-			return;
-		SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
-		if (!wanted && SDL_WindowSupportsGPUPresentMode( device, window, SDL_GPU_PRESENTMODE_IMMEDIATE ))
-			mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
-		else if (!wanted && SDL_WindowSupportsGPUPresentMode( device, window, SDL_GPU_PRESENTMODE_MAILBOX ))
-			mode = SDL_GPU_PRESENTMODE_MAILBOX;
-		SDL_SetGPUSwapchainParameters( device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode );
-		swapInterval = wanted;
-	}
-
 	// The font at the size the classic text has for this window (15 points at 800 by 480)
 	void CloseFont( FontLines &f )
 	{
@@ -1888,7 +1862,7 @@ struct GpuRenderer : public IRenderer
 
 	void DrawFrame( const GameState &state, double fraction )
 	{
-		ApplySwapInterval();
+		ApplyGpuSwapInterval();
 		if (reloadModels)
 		{
 			// Releasing the bodies makes UpdateCar and UpdateCockpit load everything again

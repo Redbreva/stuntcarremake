@@ -2207,6 +2207,12 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 
 void OnWindowResized( int width, int height );
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
+#ifdef USE_GPU
+static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has been used
+static bool hiResShown = false;		// which of the two renderer is
+static bool canSwitchRenderer = false;
+static bool switchRenderer = false;	// F12 pressed: change before the next picture
+#endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
 IDirect3DDevice9 pd3dDevice;
@@ -2257,6 +2263,12 @@ bool GameKeyDown( UINT key, bool repeat )
 	case SDLK_F10:
 		frameGap++;
 		break;
+
+#ifdef USE_GPU
+	case SDLK_F12:
+		if (!repeat) switchRenderer = !switchRenderer;
+		break;
+#endif
 
 #if defined(DEBUG) || defined(_DEBUG)
 	case SDLK_BACK:
@@ -2466,6 +2478,30 @@ void em_main_loop()
 		PlatformDelay(timetowait);
 
 	fLastTime = fTime;
+}
+#endif
+
+#ifdef USE_GPU
+// F12: change between the classic and the hi-res picture. Nothing of the game changes: both only draw
+// it. The one not shown is kept, so changing back is quick.
+static void SwitchRenderer( void )
+{
+	switchRenderer = false;
+	if (!canSwitchRenderer)
+		return;
+
+	IRenderer *shown = renderer;
+	renderer = otherRenderer;
+	otherRenderer = shown;
+	hiResShown = !hiResShown;
+	if (!renderer)
+	{
+		renderer = CreateRenderer( hiResShown ? "hires" : "classic" );
+		renderer->Create();
+	}
+	int width, height;
+	PlatformDrawableSize( &width, &height );
+	renderer->Resize( width, height );	// the window may have changed since it was last shown
 }
 #endif
 
@@ -2709,7 +2745,8 @@ int main(int argc, const char** argv)
 		printf("\t-d|--desktop\t\tUse desktop fullscreen\n");
 		printf("\t-n|--nomsaa\t\tDisable MSAA\n");
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
-		printf("\t--renderer=<name>\tWhat draws the game: classic, hires or stub\n");
+		printf("\t--renderer=<name>\tWhat draws the game: classic, hires (F12 changes between them),\n");
+		printf("\t\t\t\tclassic-gl (always with OpenGL) or stub\n");
 		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
@@ -2726,11 +2763,19 @@ int main(int argc, const char** argv)
 		exit(0);
 	}
 
+#ifdef USE_GPU
+	if (headless && !strcmp(rendererName, "classic"))
+		rendererName = "classic-gl";	// nothing is drawn, so don't ask for a GPU
+#endif
 	renderer = CreateRenderer( rendererName );
 	if (!renderer) {
 		printf("Unknown renderer \"%s\"\n", rendererName);
 		exit(1);
 	}
+#ifdef USE_GPU
+	hiResShown = !strcmp(rendererName, "hires");
+	canSwitchRenderer = !renderer->UsesOpenGL() && !headless && !modelViewer;
+#endif
 
 	wideScreen = 0;
 #ifdef USE_SDL2
@@ -2817,6 +2862,10 @@ int main(int argc, const char** argv)
 	}
 #endif
     while( run ) {
+#ifdef USE_GPU
+		if (switchRenderer)
+			SwitchRenderer();
+#endif
 #ifdef SMOOTH_DRAWING
 		if (SmoothDrawingWanted())
 		{
@@ -2846,6 +2895,13 @@ int main(int argc, const char** argv)
 
 	renderer->Destroy();
 	delete renderer;
+#ifdef USE_GPU
+	if (otherRenderer)
+	{
+		otherRenderer->Destroy();
+		delete otherRenderer;
+	}
+#endif
 
 	audio->Destroy();
 	SetGameAudio( NULL );
