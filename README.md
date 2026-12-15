@@ -141,6 +141,8 @@ On Pandora:
 
 ## Hi-res version
 
+https://github.com/user-attachments/assets/5bbd790e-c9ef-4b28-982f-3172ece8f77c
+
 An optional renderer with detailed cars, a 3D cockpit, scenery and shadows, and
 sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
