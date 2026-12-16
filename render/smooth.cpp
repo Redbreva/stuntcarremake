@@ -6,7 +6,7 @@
 #include <math.h>
 
 // Larger changes than these in one step are not driving, e.g. being put back on the track
-#define CUT_DISTANCE	(732.0)				// drawing units. 561 is about the fastest normal step
+#define CUT_DISTANCE	(1100.0)			// drawing units. 561 is about the fastest normal step, 760 a fast fall (bFastFalls)
 #define CUT_ANGLE		(D3DX_PI / 3.0)
 
 static SmoothScene previous, latest;

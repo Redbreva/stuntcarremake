@@ -155,6 +155,12 @@ as on the Amiga: it lasts for the whole race, also when the car is put back on
 the track, and if the crack reaches the other side the car is wrecked and the
 race is lost. With `--classic-rules` it's only for show, as in the original remake.
 
+Off the high parts of a track the car falls faster than on the Amiga, whose gravity is
+about the real one: some tracks are over 200 metres high, so that takes 7 seconds. From 10
+metres down nothing changes, from 45 it falls as if gravity was twice as strong, and from
+224 three times. It hits the ground no harder than before, and jumps aren't affected.
+`--classic-rules` turns this off too.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

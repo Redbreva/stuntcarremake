@@ -208,6 +208,12 @@ static long wreck_wheel_height_reduction = 0;		// 0x200 if wrecked
 bool bWreckEndsRace = false;
 bool carWrecked = false;
 
+// Whether the car falls faster than in Amiga StuntCarRacer when it has left the track and is high up
+// (UpdateFallRate). Gravity is about the real one, but some tracks are over 200 metres high.
+bool bFastFalls = false;
+long fall_rate = 256, fall_rate_wanted = 256;	// how fast time goes for the fall: 256 is normal
+static long fall_rate_now = 256;				// the same for this step: normal for the last one to the ground
+
 	// set the on_chains flag to FALSE for now (won't implement chains at first)
 static long on_chains = FALSE;
 
@@ -353,7 +359,8 @@ static void PositionCarAbovePiece (long piece);
 static void ResetJumpFailures (void);
 static long ChooseRestartPiece (long piece);
 static long SegmentRise (long piece, long segment);
-static bool PlayerInGap (void);
+static bool PlayerInGap (long *rim_out = NULL);
+static void UpdateFallRate (void);
 static void UpdateEngineRevs (void);
 static void DrawDustClouds (void);
 static void DrawSparks (void);
@@ -461,6 +468,8 @@ void ResetPlayer (void)
 	old_front_left_difference = 0;
 	old_front_right_difference = 0;
 	old_rear_difference = 0;
+
+	fall_rate = fall_rate_wanted = fall_rate_now = 256;
 
 	if (bNewGame || !bWreckEndsRace)
 		{
@@ -987,6 +996,7 @@ static void CarMovement (void)
 		CalculateFinalRotationSpeed();
 		}
 
+	UpdateFallRate();
 	UpdatePlayersWorldSpeed();
 	UpdatePlayersPosition();
 
@@ -3228,6 +3238,101 @@ static void CalculateFinalRotationSpeed (void)
 
 
 /*	======================================================================================= */
+/*	Function:		UpdateFallRate															*/
+/*																							*/
+/*	Description:	Choose how fast the car falls, once it has left the track				*/
+/*	======================================================================================= */
+
+// Heights here are in millimetres, near enough, going by the speed that the dashboard shows
+#define	ROAD_UNITS			4		// a track's coords to these
+#define	FALL_BELOW_ROAD		3000	// lower than the road beside it, the car can't come back on to it
+#define	FALL_BELOW_RIM		5000	// nor out of the gap of a jump, when it's this much lower than the far side
+#define	FALL_ABOVE_ROAD		25000	// thrown this far above the road and beside it
+#define	FALL_RATE_STEP		48		// the rate changes by this in a step, for a smooth start
+
+// From this height the car falls as if gravity was this many times as strong, and evenly between them
+static const struct { long height, gravity; } fall_gravity[] = { {10000, 1*256}, {45000, 2*256}, {224000, 3*256} };
+#define	NUM_FALL_GRAVITY	3
+
+static long FallRate (long height)
+	{
+	long gravity = fall_gravity[NUM_FALL_GRAVITY-1].gravity, rate = 256, i;
+
+	if (height <= fall_gravity[0].height)
+		return 256;
+	for (i = 1; i < NUM_FALL_GRAVITY; i++)
+		if (height < fall_gravity[i].height)
+			{
+			gravity = fall_gravity[i-1].gravity + ((height - fall_gravity[i-1].height) *
+					  (fall_gravity[i].gravity - fall_gravity[i-1].gravity)) / (fall_gravity[i].height - fall_gravity[i-1].height);
+			break;
+			}
+
+	// Time goes faster by the square root. Then the speed at the ground is as it would have been,
+	// and so is the damage: only the way down is quicker.
+	while ((rate+1) * (rate+1) <= gravity * 256)
+		rate++;
+	return rate;
+	}
+
+static void UpdateFallRate (void)
+	{
+	long height, ground, clearance, road, change, drop;
+
+	fall_rate_now = 256;
+	if (! bFastFalls)
+		return;
+
+	if ((touching_road) || (on_chains) || (player_world_y_speed >= 0))
+		{
+		fall_rate = fall_rate_wanted = 256;
+		return;
+		}
+
+	// the lowest wheel, and what's under the wheels
+	height = rear_actual_height;
+	if (height > front_left_actual_height) height = front_left_actual_height;
+	if (height > front_right_actual_height) height = front_right_actual_height;
+	ground = rear_road_height;
+	if (ground < front_left_road_height) ground = front_left_road_height;
+	if (ground < front_right_road_height) ground = front_right_road_height;
+	clearance = height - ground;
+
+	if (fall_rate_wanted == 256)
+		{
+		bool falling = false;
+		road = height;
+
+		if (PlayerInGap(&road))
+			{
+			road *= ROAD_UNITS;
+			falling = (height < (road - FALL_BELOW_RIM));
+			}
+		else if ((off_map_status != 0) && (player_current_piece < NumTrackPieces) &&
+				 (player_current_segment < Track[player_current_piece].numSegments))
+			{
+			road = Track[player_current_piece].coords[player_current_segment*4].y * ROAD_UNITS;
+			falling = (height < (road - FALL_BELOW_ROAD));
+			}
+		if ((off_map_status != 0) && (height > (road + FALL_ABOVE_ROAD)))
+			falling = true;
+
+		if (falling)
+			fall_rate_wanted = FallRate(clearance);
+		}
+
+	change = fall_rate_wanted - fall_rate;
+	fall_rate += (change > FALL_RATE_STEP) ? FALL_RATE_STEP : change;
+
+	// The last step before the ground is an ordinary one, so that the car doesn't go deeper into it
+	drop = -((player_world_y_speed * REDUCTION) >> 9);
+	if (((drop * fall_rate) >> 8) < clearance)
+		fall_rate_now = fall_rate;
+	return;
+	}
+
+
+/*	======================================================================================= */
 /*	Function:		UpdatePlayersWorldSpeed													*/
 /*																							*/
 /*	Description:				*/
@@ -3241,6 +3346,7 @@ static void UpdatePlayersWorldSpeed (void)
 	player_world_x_speed += acceleration;
 
 	acceleration = ((total_world_y_acceleration * REDUCTION) >> 8);
+	if (fall_rate_now != 256) acceleration = ((acceleration * fall_rate_now) >> 8);
 	player_world_y_speed += acceleration;
 
 	acceleration = ((total_world_z_acceleration * REDUCTION) >> 8);
@@ -3284,6 +3390,7 @@ static void UpdatePlayersPosition (void)
 	player_x += speed;
 
 	speed = ((player_world_y_speed * REDUCTION) >> 1);
+	if (fall_rate_now != 256) speed = ((speed >> 8) * fall_rate_now);
 	player_y += speed;
 
 	speed = ((player_world_z_speed * REDUCTION) * PC_FACTOR);
@@ -3604,6 +3711,7 @@ long AmigaVolumeToDirectX (long amiga_volume)
 /*																							*/
 /*	Description:	TRUE if the player is in the gap of a jump: on the low, flat road		*/
 /*					between two walls, or against one of the walls							*/
+/*					rim_out, if given: the lower of the walls' tops, as in a track's coords	*/
 /*	======================================================================================= */
 
 #define	GAP_WALL_HEIGHT	1500	// the steepest road that can be driven rises by 1216 in a segment
@@ -3616,9 +3724,9 @@ static long SegmentRise (long piece, long segment)
 	return (c[4].y - c[0].y);
 	}
 
-static bool PlayerInGap (void)
+static bool PlayerInGap (long *rim_out)
 	{
-	long direction, piece, segment, rise, n;
+	long direction, piece, segment, rise, n, top;
 
 	// the segment can be from the previous piece, just after the piece has changed
 	if ((player_current_piece >= NumTrackPieces) ||
@@ -3635,7 +3743,12 @@ static bool PlayerInGap (void)
 			{
 			rise = SegmentRise(piece, segment) * direction;
 			if (rise > GAP_WALL_HEIGHT)
+				{
+				top = Track[piece].coords[segment*4 + ((direction > 0) ? 4 : 0)].y;
+				if (rim_out && ((direction < 0) || (top < *rim_out)))
+					*rim_out = top;
 				break;		// found this wall
+				}
 
 			// the road between must be flat, except for the other wall if the player is against it
 			if ((rise != 0) && ((n != 0) || (rise > -GAP_WALL_HEIGHT)))
