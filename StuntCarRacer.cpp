@@ -40,6 +40,7 @@
 #include "Atlas.h"
 #include "version.h"
 #include "render/smooth.h"
+#include "render/gpu/panels.h"
 #include "platform/gamepad.h"
 #ifdef linux
 #include "platform/paths.h"
@@ -104,6 +105,8 @@ static long frameGap = DEFAULT_FRAME_GAP;
 static bool hiResShown = false;				// the picture is the hi-res renderer's, not the classic one's
 static bool canSwitchRenderer = false;		// F12 changes between them
 #endif
+// The track menu, the track preview and GAME OVER are panels (render/gpu/panels.h) and not text
+static bool menuPanels = false;
 static bool bFrameMoved = FALSE;
 
 // Smooth drawing needs SDL2, to find the refresh rate and wait for the screen
@@ -1339,11 +1342,6 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
 	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
-#ifdef USE_GPU
-	if (canSwitchRenderer)
-		txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed, F12 for hi-res)" );
-	else
-#endif
 	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*6*textScale) );
@@ -1469,12 +1467,14 @@ void RenderText( double fTime )
 	switch (GameMode)
 		{
 		case TRACK_MENU:
-			HandleTrackMenu(txtHelper);
+			if (!menuPanels)
+				HandleTrackMenu(txtHelper);
 			txtHelper.End();
 			break;
 
 		case TRACK_PREVIEW:
-			HandleTrackPreview(txtHelper);
+			if (!menuPanels)
+				HandleTrackPreview(txtHelper);
 			txtHelper.End();
 			break;
 
@@ -1558,7 +1558,9 @@ void RenderText( double fTime )
 				}
 				diffTime = currentTime - endTime;
 
-				if (gameOver)
+				if (gameOver && menuPanels)
+					;		// a panel says so
+				else if (gameOver)
 				{
 #ifdef 	linux
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*13*textScale) );
@@ -2411,6 +2413,23 @@ void GameKeyUp( UINT key )
 	}
 }
 
+#ifdef USE_GPU
+void GetPanelMenu( PanelMenu *menu )
+{
+	menu->page = !menuPanels ? PanelMenu::NONE : (GameMode == TRACK_MENU) ? PanelMenu::TRACKS :
+				 (GameMode == TRACK_PREVIEW) ? PanelMenu::PREVIEW : (GameMode == GAME_OVER) ? PanelMenu::GAME_ENDED : PanelMenu::NONE;
+	for (long i = 0; i < NUM_TRACKS; i++)
+		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
+	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
+	menu->superLeague = bSuperLeague;
+	menu->joystick = GamepadConnected();
+	menu->canSwitch = canSwitchRenderer;
+	menu->scenery = !hiResShown;
+	menu->plainKeys = true;
+	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
+}
+#endif
+
 #ifdef USE_SDL2
 // The window has a new size: the size in pixels to draw at
 void GameWindowResized( int drawable_width, int drawable_height )
@@ -2794,6 +2813,7 @@ int main(int argc, const char** argv)
 #ifdef USE_GPU
 	hiResShown = !strcmp(rendererName, "hires");
 	canSwitchRenderer = !renderer->UsesOpenGL() && !headless && !modelViewer;
+	menuPanels = !renderer->UsesOpenGL() && !modelViewer;
 #endif
 
 	wideScreen = 0;
