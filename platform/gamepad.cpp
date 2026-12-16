@@ -53,6 +53,19 @@ void GamepadUse( bool use )
 	usePad = use;
 }
 
+#ifdef USE_SDL3
+GamepadMake GamepadButtons()
+{
+	switch( pad ? SDL_GetGamepadType( pad ) : SDL_GAMEPAD_TYPE_UNKNOWN )
+	{
+	case SDL_GAMEPAD_TYPE_PS3:	return GAMEPAD_PS3;
+	case SDL_GAMEPAD_TYPE_PS4:	return GAMEPAD_PS4;
+	case SDL_GAMEPAD_TYPE_PS5:	return GAMEPAD_PS5;
+	default:					return GAMEPAD_XBOX;
+	}
+}
+#endif
+
 static void MenuButton( int button, GameModeType gameMode, long trackID, bool paused )
 {
 	if( !usePad )
@@ -82,6 +95,11 @@ static void MenuButton( int button, GameModeType gameMode, long trackID, bool pa
 	case SDL_CONTROLLER_BUTTON_START:
 		if( gameMode == GAME_IN_PROGRESS )
 			PressKey( paused ? SDLK_o : SDLK_p );
+		break;
+
+	case SDL_CONTROLLER_BUTTON_Y:	// Triangle
+		if( gameMode == GAME_IN_PROGRESS && !paused )
+			PressKey( SDLK_r );		// point the car in the opposite direction
 		break;
 
 	case SDL_CONTROLLER_BUTTON_BACK:

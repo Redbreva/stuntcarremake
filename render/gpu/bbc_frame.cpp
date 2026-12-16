@@ -15,6 +15,8 @@
 #include <string.h>
 #include <map>
 #include <string>
+#include "StuntCarRacer.h"		// GameModeType, for gamepad.h
+#include "platform/gamepad.h"
 #include "platform/window.h"
 #include "render/gpu/gpu_shaders.h"
 
@@ -139,6 +141,20 @@ void CloseFonts( void )
 	fonts.clear();
 }
 
+// Part of a pixel, or all of it (cover 1), in this colour
+void Blend( Uint8 *pixel, unsigned rgb, float cover )
+{
+	if (cover <= 0)
+		return;
+	float under = pixel[3] / 255.0f * (1 - cover), total = cover + under;
+	for (int k = 0; k < 3; k++)
+	{
+		float colour = static_cast<float>( (rgb >> (16 - 8 * k)) & 255 );
+		pixel[k] = static_cast<Uint8>( (pixel[k] * under + colour * cover) / total + 0.5f );
+	}
+	pixel[3] = static_cast<Uint8>( total * 255 + 0.5f );
+}
+
 // A rectangle with round corners (radius 0: square) and smooth edges. alpha: how solid, 0 to 1
 void Fill( SDL_Surface *to, float x, float y, float w, float h, float radius, unsigned rgb, float alpha = 1.0f )
 {
@@ -153,18 +169,25 @@ void Fill( SDL_Surface *to, float x, float y, float w, float h, float radius, un
 			float dx = fabsf( px + 0.5f - (x + w / 2) ) - (w / 2 - radius);
 			float dy = fabsf( py + 0.5f - (y + h / 2) ) - (h / 2 - radius);
 			float outside = hypotf( SDL_max( dx, 0.0f ), SDL_max( dy, 0.0f ) ) + SDL_min( SDL_max( dx, dy ), 0.0f ) - radius;
-			float cover = SDL_clamp( 0.5f - outside, 0.0f, 1.0f ) * alpha;
-			if (cover <= 0)
-				continue;
-			float under = row[px * 4 + 3] / 255.0f * (1 - cover), total = cover + under;
-			for (int k = 0; k < 3; k++)
-			{
-				float colour = static_cast<float>( (rgb >> (16 - 8 * k)) & 255 );
-				row[px * 4 + k] = static_cast<Uint8>( (row[px * 4 + k] * under + colour * cover) / total + 0.5f );
-			}
-			row[px * 4 + 3] = static_cast<Uint8>( total * 255 + 0.5f );
+			Blend( row + px * 4, rgb, SDL_clamp( 0.5f - outside, 0.0f, 1.0f ) * alpha );
 		}
 	}
+}
+
+// A line with round ends, or if it has no length, a ring of this radius
+void Line( SDL_Surface *to, float x1, float y1, float x2, float y2, float width, unsigned rgb, float radius = 0 )
+{
+	float reach = radius + width / 2 + 1, dx = x2 - x1, dy = y2 - y1, length2 = dx * dx + dy * dy;
+	int left = SDL_max( 0, static_cast<int>( SDL_min( x1, x2 ) - reach ) ), right = SDL_min( to->w, static_cast<int>( SDL_max( x1, x2 ) + reach ) + 1 );
+	int top = SDL_max( 0, static_cast<int>( SDL_min( y1, y2 ) - reach ) ), bottom = SDL_min( to->h, static_cast<int>( SDL_max( y1, y2 ) + reach ) + 1 );
+	for (int py = top; py < bottom; py++)
+		for (int px = left; px < right; px++)
+		{
+			float x = px + 0.5f - x1, y = py + 0.5f - y1;
+			float along = length2 > 0 ? SDL_clamp( (x * dx + y * dy) / length2, 0.0f, 1.0f ) : 0;
+			float away = fabsf( hypotf( x - along * dx, y - along * dy ) - radius ) - width / 2;
+			Blend( static_cast<Uint8 *>(to->pixels) + py * to->pitch + px * 4, rgb, SDL_clamp( 0.5f - away, 0.0f, 1.0f ) );
+		}
 }
 
 // Text with its baseline at y. align: 0 from x, 0.5 centred on x, 1 up to x
@@ -213,30 +236,101 @@ void DrawStrip( SDL_Surface *to, const FrameKey keys[12] )
 	}
 }
 
+// The gamepad's buttons have the names that are on the one in use. * marks a button, for DrawKey.
+enum PadButton { PAD_BOOST, PAD_BRAKE, PAD_TURN, PAD_ACCELERATE, PAD_BRAKE2, PAD_PAUSE, PAD_TRACKS };
+
+const char *PadName( PadButton button )
+{
+	static const char *names[4][7] =		// by GamepadMake
+	{
+		{ "*A", "*B", "*Y", "*R TRIGGER", "*L TRIGGER", "*START", "*BACK" },
+		{ "*CROSS", "*CIRCLE", "*TRIANGLE", "*R2", "*L2", "*START", "*SELECT" },
+		{ "*CROSS", "*CIRCLE", "*TRIANGLE", "*R2", "*L2", "*OPTIONS", "*SHARE" },
+		{ "*CROSS", "*CIRCLE", "*TRIANGLE", "*R2", "*L2", "*OPTIONS", "*CREATE" },
+	};
+	return names[GamepadButtons()][button];
+}
+
+// A PlayStation symbol round x, y, in pixels, about r from its middle to its edge
+void DrawSymbol( SDL_Surface *to, const char *name, float x, float y, float r )
+{
+	float width = r * 0.34f;
+	if (!strcmp( name, "CROSS" ))
+	{
+		float d = r * 0.8f;
+		Line( to, x - d, y - d, x + d, y + d, width, 0x8FB4F5 );
+		Line( to, x - d, y + d, x + d, y - d, width, 0x8FB4F5 );
+	}
+	else if (!strcmp( name, "CIRCLE" ))
+		Line( to, x, y, x, y, width, 0xFF7B86, r * 0.92f );
+	else
+	{
+		float side = r * 0.95f, top = y - r * 1.08f, bottom = y + r * 0.62f;
+		Line( to, x, top, x + side, bottom, width, 0x4FE0B0 );
+		Line( to, x + side, bottom, x - side, bottom, width, 0x4FE0B0 );
+		Line( to, x - side, bottom, x, top, width, 0x4FE0B0 );
+	}
+}
+
+// A key with its name on it, 30 high; y is its middle. A name that begins with * is a button or stick
+// of the gamepad, which is dark with round ends. Returns where the next thing can go. In the frame's
+// units; size makes it smaller.
+float DrawKey( SDL_Surface *to, const char *name, float x, float y, float size = 1 )
+{
+	float s = layout.scale * size;		// pixels to one of the key's own units
+	float px = x * layout.scale, py = y * layout.scale;
+	bool pad = name[0] == '*';
+	if (pad)
+		name++;
+	bool symbol = pad && (!strcmp( name, "CROSS" ) || !strcmp( name, "CIRCLE" ) || !strcmp( name, "TRIANGLE" ));
+	TTF_Font *font = Font( 16 * s );
+	int w = 0, h = 0;
+	if (font && !symbol)
+		TTF_GetStringSize( font, name, 0, &w, &h );
+	float width = SDL_max( pad ? 30.0f : 32.0f, symbol ? 0.0f : w / s + 18 ), middle = px + width / 2 * s;
+	if (pad)
+	{
+		Fill( to, px, py - 15 * s, width * s, 30 * s, 15 * s, 0xC8C4B8 );
+		Fill( to, px + 2 * s, py - 13 * s, (width - 4) * s, 26 * s, 13 * s, symbol ? 0x20242E : 0x3A4252 );
+		if (symbol)
+			DrawSymbol( to, name, middle, py, 7.5f * s );
+		else
+			Text( to, name, middle, py + 5.5f * s, 16 * s, 0.5f, 0xFFFFFF );
+	}
+	else
+	{
+		Fill( to, px, py - 15 * s, width * s, 30 * s, 5 * s, 0x8E8A80 );
+		Fill( to, px, py - 15 * s, width * s, 27 * s, 5 * s, 0xF2EEE2 );
+		Text( to, name, middle, py + 4.5f * s, 16 * s, 0.5f, 0x1C1A18 );
+	}
+	return x + (width + 6) * size;
+}
+
 // The controls page, at the picture's size
 void DrawPage( SDL_Surface *to, const char *control )
 {
-	static const char *lines[][3] =
+	// The last two are the gamepad's
+	const char *lines[][4] =
 	{
-		{ "DRIVING",				"KEYS",						"JOYSTICK (GAMEPAD)" },
-		{ "Steer",					"Left and right arrows",	"Left stick or D-pad" },
-		{ "Accelerate",				"Up arrow",					"Right trigger" },
-		{ "Brake",					"Down arrow",				"Left trigger or B (Circle)" },
-		{ "Boost",					"Space or Shift",			"A (Cross)" },
-		{ "Turn the car round",		"R",						"" },
-		{ "", "", "" },
-		{ "GAME",					"",							"" },
-		{ "Choose a track",			"1 to 8",					"D-pad" },
-		{ "Select, then start",		"F1 or S",					"A (Cross)" },
-		{ "Pause and resume",		"F2, or P and O",			"Start (Options)" },
-		{ "Back to the tracks",		"F11 or M",					"Back (Share or Create)" },
-		{ "Smooth classic picture",	"I",						"" },
+		{ "DRIVING",				"KEYS",						"JOYSTICK (GAMEPAD)",		"" },
+		{ "Steer",					"Left and right arrows",	"*LEFT STICK",				"*D-PAD" },
+		{ "Accelerate",				"Up arrow",					PadName( PAD_ACCELERATE ),	"" },
+		{ "Brake",					"Down arrow",				PadName( PAD_BRAKE2 ),		PadName( PAD_BRAKE ) },
+		{ "Boost",					"Space or Shift",			PadName( PAD_BOOST ),		"" },
+		{ "Turn the car round",		"R",						PadName( PAD_TURN ),		"" },
+		{ "", "", "", "" },
+		{ "GAME",					"",							"",							"" },
+		{ "Choose a track",			"1 to 8",					"*D-PAD",					"" },
+		{ "Select, then start",		"F1 or S",					PadName( PAD_BOOST ),		"" },
+		{ "Pause and resume",		"F2, or P and O",			PadName( PAD_PAUSE ),		"" },
+		{ "Back to the tracks",		"F11 or M",					PadName( PAD_TRACKS ),		"" },
+		{ "Smooth classic picture",	"I",						"",							"" },
 #ifdef __APPLE__
-		{ "Full screen",			"F10 or Cmd+Return",		"" },
-		{ "Quit",					"Cmd+Q, or close the window", "" },
+		{ "Full screen",			"F10 or Cmd+Return",		"",							"" },
+		{ "Quit",					"Cmd+Q, or close the window", "",						"" },
 #else
-		{ "Full screen",			"F10",						"" },
-		{ "Quit",					"Close the window",			"" },
+		{ "Full screen",			"F10",						"",							"" },
+		{ "Quit",					"Close the window",			"",							"" },
 #endif
 	};
 	float s = layout.scale, middle = to->w / 2.0f, y = 118 * s;
@@ -248,7 +342,14 @@ void DrawPage( SDL_Surface *to, const char *control )
 		bool heading = i == 0 || !lines[i - 1][0][0];
 		Text( to, lines[i][0], 96 * s, y, 16 * s, 0, heading ? 0x50D0F0 : 0xFFFFFF );
 		Text( to, lines[i][1], 380 * s, y, 16 * s, 0, heading ? 0x50D0F0 : 0xFFE46E );
-		Text( to, lines[i][2], 670 * s, y, 16 * s, 0, heading ? 0x50D0F0 : 0xFFE46E );
+		if (heading)
+			Text( to, lines[i][2], 670 * s, y, 16 * s, 0, 0x50D0F0 );
+		else if (lines[i][2][0])
+		{
+			float next = DrawKey( to, lines[i][2], 670, y / s - 5.5f, 0.8f );
+			if (lines[i][3][0])
+				DrawKey( to, lines[i][3], next, y / s - 5.5f, 0.8f );
+		}
 		y += (lines[i][0][0] ? 28 : 14) * s;
 	}
 	std::string now = std::string( "F8 CHOOSES KEYS OR JOYSTICK.  NOW: " ) + control;
@@ -275,34 +376,6 @@ void DrawPanel( SDL_Surface *to, float x, float y, float w, float h )
 		for (int px = static_cast<int>(x * s); px < SDL_min( to->w, static_cast<int>((x + w) * s) + 1 ); px++)
 			row[px * 4 + 3] = static_cast<Uint8>( row[px * 4 + 3] * 0.84f );
 	}
-}
-
-// A key with its name on it, 30 high; y is its middle. A name that begins with * is a button or stick
-// of the gamepad, which is dark with round ends. Returns where the next thing can go.
-float DrawKey( SDL_Surface *to, const char *name, float x, float y )
-{
-	float s = layout.scale, size = 16;
-	bool pad = name[0] == '*';
-	if (pad)
-		name++;
-	TTF_Font *font = Font( size * s );
-	int w = 0, h = 0;
-	if (font)
-		TTF_GetStringSize( font, name, 0, &w, &h );
-	float width = SDL_max( 32.0f, w / s + 18 );
-	if (pad)
-	{
-		Fill( to, x * s, (y - 15) * s, width * s, 30 * s, 15 * s, 0xC8C4B8 );
-		Fill( to, (x + 2) * s, (y - 13) * s, (width - 4) * s, 26 * s, 13 * s, 0x3A4252 );
-		Text( to, name, (x + width / 2) * s, (y + 5.5f) * s, size * s, 0.5f, 0xFFFFFF );
-	}
-	else
-	{
-		Fill( to, x * s, (y - 15) * s, width * s, 30 * s, 5 * s, 0x8E8A80 );
-		Fill( to, x * s, (y - 15) * s, width * s, 27 * s, 5 * s, 0xF2EEE2 );
-		Text( to, name, (x + width / 2) * s, (y + 4.5f) * s, size * s, 0.5f, 0x1C1A18 );
-	}
-	return x + width + 6;
 }
 
 // One or two keys and what they do, in a column that begins at x, with the words at words
@@ -353,7 +426,7 @@ void DrawTracks( SDL_Surface *to, const FrameMenu &menu )
 		DrawHint( to, "*D-PAD", "", "Choose a track", x + 22, x + 130, row );
 		row += 40;
 	}
-	DrawHint( to, "F1", menu.joystick ? "*A" : "S", "Select this track", x + 22, x + 130, row );
+	DrawHint( to, "F1", menu.joystick ? PadName( PAD_BOOST ) : "S", "Select this track", x + 22, x + 130, row );
 	DrawHint( to, "F7", "L", "Change league", x + 22, x + 130, row + 40 );
 }
 
@@ -364,7 +437,7 @@ void DrawPreview( SDL_Surface *to, const FrameMenu &menu )
 	Text( to, menu.track < 0 ? "" : menu.tracks[menu.track], (x + 22) * s, (y + 41) * s, 27 * s, 0, 0xFFD83C );
 	Text( to, LeagueName( menu ), (x + 324) * s, (y + 40) * s, 17 * s, 0, 0x50D0F0 );
 	float start = DrawKey( to, "F1", x + 628, y + 33 );
-	start = DrawKey( to, menu.joystick ? "*A" : "S", start, y + 33 );
+	start = DrawKey( to, menu.joystick ? PadName( PAD_BOOST ) : "S", start, y + 33 );
 	Text( to, "START THE RACE", (start + 6) * s, (y + 40) * s, 20 * s, 0, 0xFFD83C );
 	Fill( to, (x + 22) * s, (y + 60) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
 
@@ -374,11 +447,12 @@ void DrawPreview( SDL_Surface *to, const FrameMenu &menu )
 	if (menu.joystick)
 	{
 		DrawHint( to, "*LEFT STICK", "", "Steer", left, left + 142, row );
-		DrawHint( to, "*R TRIGGER", "", "Accelerate", left, left + 142, row + 39 );
-		DrawHint( to, "*L TRIGGER", "", "Brake", left, left + 142, row + 78 );
-		DrawHint( to, "*A", "", "Boost", centre, centre + 82, row );
-		DrawHint( to, "*START", "", "Pause and resume", right, right + 106, row );
-		DrawHint( to, "*BACK", "", "Track menu", right, right + 106, row + 39 );
+		DrawHint( to, PadName( PAD_ACCELERATE ), "", "Accelerate", left, left + 142, row + 39 );
+		DrawHint( to, PadName( PAD_BRAKE2 ), "", "Brake", left, left + 142, row + 78 );
+		DrawHint( to, PadName( PAD_BOOST ), "", "Boost", centre, centre + 82, row );
+		DrawHint( to, PadName( PAD_TURN ), "", "Turn round", centre, centre + 82, row + 39 );
+		DrawHint( to, PadName( PAD_PAUSE ), "", "Pause and resume", right, right + 106, row );
+		DrawHint( to, PadName( PAD_TRACKS ), "", "Track menu", right, right + 106, row + 39 );
 	}
 	else
 	{
@@ -386,10 +460,10 @@ void DrawPreview( SDL_Surface *to, const FrameMenu &menu )
 		DrawHint( to, ARROW_UP, "", "Accelerate", left, left + 92, row + 39 );
 		DrawHint( to, ARROW_DOWN, "", "Brake", left, left + 92, row + 78 );
 		DrawHint( to, "SPACE", "", "Boost", centre, centre + 82, row );
+		DrawHint( to, "R", "", "Turn round", centre, centre + 82, row + 39 );
 		DrawHint( to, "F2", "", "Pause and resume", right, right + 106, row );
 		DrawHint( to, "F11", "M", "Track menu", right, right + 106, row + 39 );
 	}
-	DrawHint( to, "R", "", "Turn round", centre, centre + 82, row + 39 );
 	DrawHint( to, "F6", "", "All the controls", right, right + 106, row + 78 );
 }
 
@@ -690,7 +764,7 @@ void FrameFinish( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
 	}
 
 	bool controls = FrameControlsShown();
-	if (controls && (surface = Redraw( &page, layout.picture, keys[7].status )))
+	if (controls && (surface = Redraw( &page, layout.picture, std::string( keys[7].status ) + static_cast<char>('0' + GamepadButtons()) )))
 	{
 		DrawPage( surface, keys[7].status );
 		Upload( device, cmd, &page, surface );
@@ -701,8 +775,8 @@ void FrameFinish( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
 	GetFrameMenu( &menu );
 	if (!controls && menu.page != FrameMenu::NONE)
 	{
-		char now[40];
-		SDL_snprintf( now, sizeof(now), "%d %d %d %d", menu.page, menu.track, menu.superLeague, menu.joystick );
+		char now[60];
+		SDL_snprintf( now, sizeof(now), "%d %d %d %d %d", menu.page, menu.track, menu.superLeague, menu.joystick, GamepadButtons() );
 		if ((surface = Redraw( &panels, layout.picture, now )))
 		{
 			if (menu.page == FrameMenu::TRACKS)

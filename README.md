@@ -155,6 +155,7 @@ Buttons are named Xbox style, with the PlayStation names in brackets.
 - Left stick for turning (or the D-pad, SDL2 builds)
 - Right trigger to accelerate, left trigger or B (Circle) to brake
 - A (Cross) for boost
+- Y (Triangle) to turn the car round, as R does (SDL2 builds)
 - In the menus (SDL2 builds): D-pad to choose a track, A (Cross) to select and
   start, Start (Options) to pause and resume, Back (Share or Create) for the
   track menu

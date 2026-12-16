@@ -18,6 +18,12 @@ DWORD GamepadInput();
 
 // false: don't use the gamepads, for driving or in the menus. Used unless this is called.
 void GamepadUse( bool use );
+
+#ifdef USE_SDL3
+// Which names the gamepad's buttons have. GAMEPAD_XBOX for any other make too, or if there's none.
+enum GamepadMake { GAMEPAD_XBOX, GAMEPAD_PS3, GAMEPAD_PS4, GAMEPAD_PS5 };
+GamepadMake GamepadButtons();
+#endif
 #endif
 
 #endif
