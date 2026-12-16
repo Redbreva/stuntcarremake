@@ -1822,7 +1822,7 @@ struct GpuRenderer : public IRenderer
 					{
 						int colour = (since - static_cast<long>(since)) < 0.5 ? WHITE : BLACK;
 						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 12 * textScale)), colour,
-								 state.race.won ? "RACE WON" : "RACE LOST" );
+								 state.race.wrecked ? "WRECKED" : state.race.won ? "RACE WON" : "RACE LOST" );
 					}
 				}
 				break;

@@ -126,6 +126,11 @@ On Windows, macOS, Linux and the web:
 - F12 changes between the classic and the hi-res picture (SDL 3 builds, see
   "Hi-res version")
 
+Damage shows as a crack and holes along the top of the cockpit. With `--wreck`
+(not on Windows) it counts, as on the Amiga: it lasts for the whole race, also
+when the car is put back on the track, and if the crack reaches the other side
+the car is wrecked and the race is lost.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

@@ -71,6 +71,7 @@ struct RaceView
 	long track;							// LITTLE_RAMP to ROLLER_COASTER, or NO_TRACK
 	bool super_league;
 	bool finished, won;
+	bool wrecked;						// the player's car is wrecked, which lost the race (--wreck)
 	bool paused;
 	long track_draw_mode;				// bTrackDrawMode
 	long start_piece;					// the start line is at the end of this piece (StartLinePiece)
