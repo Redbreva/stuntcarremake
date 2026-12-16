@@ -21,6 +21,10 @@ rescue from a gap that didn't happen before. After that the recorded keys drive 
 A 19th race, `std-4-big-ramp-gap-8000`, is for those fixes: too slow for the first jump on Big Ramp, so the car falls in the gap
 and must be put back before the ramp, then beyond the jump when it fails again.
 
+`wreck-super-7-high-jump-18000` and `wreck-std-4-big-ramp-15000` are the same keys as the races they're named after, with
+the line `rules wreck` in the recording (`--wreck`): the car is wrecked by its damage and loses the race. In the second the
+damage has to last through the car being put back on the track.
+
 ## Running them
 
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac

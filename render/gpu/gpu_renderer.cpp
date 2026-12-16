@@ -1817,7 +1817,9 @@ struct GpuRenderer : public IRenderer
 					if ((now - endTime) > 6.0)
 						gameOver = true;
 					double since = now - endTime;
-					if (gameOver)
+					if (gameOver && FrameOn())
+						;		// it has its own panel (GetFrameMenu)
+					else if (gameOver)
 					{
 						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 13 * textScale)), WHITE, "GAME OVER" );
 						AddText( largeFont, static_cast<float>(static_cast<int>((132 + (wide ? 80 : 0)) * textScale)),
@@ -1827,7 +1829,7 @@ struct GpuRenderer : public IRenderer
 					{
 						int colour = (since - static_cast<long>(since)) < 0.5 ? WHITE : BLACK;
 						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 12 * textScale)), colour,
-								 state.race.won ? "RACE WON" : "RACE LOST" );
+								 state.race.wrecked ? "WRECKED" : state.race.won ? "RACE WON" : "RACE LOST" );
 					}
 				}
 				break;

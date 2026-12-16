@@ -138,6 +138,7 @@ extern long TrackID;
 extern long boostReserve, boostUnit, StandardBoost, SuperBoost;
 extern long INITIALISE_PLAYER;
 extern bool raceFinished, raceWon;
+extern bool bWreckEndsRace, carWrecked;
 extern long lapNumber[];
 
 // League / Super League variable
@@ -1560,7 +1561,9 @@ void RenderText( double fTime )
 				}
 				diffTime = currentTime - endTime;
 
-				if (gameOver)
+				if (gameOver && FrameOn())
+					;		// it has its own panel (GetFrameMenu)
+				else if (gameOver)
 				{
 #ifdef 	linux
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*13*textScale) );
@@ -1583,7 +1586,9 @@ void RenderText( double fTime )
 
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*12*textScale) );
 
-					if (raceWon)
+					if (carWrecked)
+						txtHelperLarge.DrawTextLine( L"WRECKED" );
+					else if (raceWon)
 						txtHelperLarge.DrawTextLine( L"RACE WON" );
 					else
 						txtHelperLarge.DrawTextLine( L"RACE LOST" );
@@ -2469,12 +2474,15 @@ bool FrameControlsShown( void )
 
 void GetFrameMenu( FrameMenu *menu )
 {
-	menu->page = (GameMode == TRACK_MENU) ? FrameMenu::TRACKS : (GameMode == TRACK_PREVIEW) ? FrameMenu::PREVIEW : FrameMenu::NONE;
+	menu->page = (GameMode == TRACK_MENU) ? FrameMenu::TRACKS : (GameMode == TRACK_PREVIEW) ? FrameMenu::PREVIEW :
+				 (GameMode == GAME_OVER) ? FrameMenu::GAME_ENDED : FrameMenu::NONE;
 	for (long i = 0; i < NUM_TRACKS; i++)
 		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
 	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
 	menu->superLeague = bSuperLeague;
 	menu->joystick = useJoystick;
+	menu->canSwitch = canSwitchRenderer;
+	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
 }
 
 static FrameKey MakeFrameKey( const char *title, const char *status, FrameKeyState state )
@@ -2861,8 +2869,13 @@ int main(int argc, const char** argv)
 	bool frame = true;
 #endif
 
+	bWreckEndsRace = true;		// in this edition, unless --classic-rules
 	for (int i=1; i<argc; i++) {
-		if(!strcmp(argv[i], "-f"))
+		if(!strcmp(argv[i], "--wreck"))
+			bWreckEndsRace = true;
+		else if(!strcmp(argv[i], "--classic-rules"))
+			bWreckEndsRace = false;
+		else if(!strcmp(argv[i], "-f"))
 			fullscreen = 1;
 		else if(!strcmp(argv[i], "--fullscreen"))
 			fullscreen = 1;
@@ -2961,6 +2974,7 @@ int main(int argc, const char** argv)
 		printf("\t--checksums <file>\tWrite a checksum of the game state for each tick\n");
 		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
 		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
+		printf("\t--classic-rules\t\tDamage never wrecks the car (it does as normal, or with --wreck)\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");

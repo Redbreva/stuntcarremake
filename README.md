@@ -149,6 +149,11 @@ too. A blue key is on, and a dim one can't be used just now.
 Esc does nothing here: close the window or press Cmd+Q to quit. With Shift, a
 function key does what it does without the strip. `--no-frame` leaves the strip out.
 
+Damage shows as a crack and holes along the top of the cockpit. It counts,
+as on the Amiga: it lasts for the whole race, also when the car is put back on
+the track, and if the crack reaches the other side the car is wrecked and the
+race is lost. With `--classic-rules` it's only for show, as in the original remake.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 
@@ -157,7 +162,7 @@ Buttons are named Xbox style, with the PlayStation names in brackets.
 - A (Cross) for boost
 - Y (Triangle) to turn the car round, as R does (SDL2 builds)
 - In the menus (SDL2 builds): D-pad to choose a track, A (Cross) to select and
-  start, Start (Options) to pause and resume, Back (Share or Create) for the
+  start, and to leave a finished race, Start (Options) to pause and resume, Back (Share or Create) for the
   track menu
 
 On Pandora:
