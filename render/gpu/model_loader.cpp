@@ -532,6 +532,17 @@ bool LoadCockpitModel( const char *path, CockpitModel &cockpit, bool superLeague
 			printf( "Models: %s: steering_wheel's axis points away from the driver; it will turn the wrong way\n", path );
 		apart.push_back( steering );
 	}
+
+	// And the needle of the dial that shows the game's speed, the same way
+	const cgltf_node *needle = FindNode( file.data, "speed_needle" );
+	if (needle && needle->mesh)
+	{
+		Part n = LoadPart( needle, superLeague );
+		loaded.needle.swap( n.vertices );
+		loaded.needleCentre = n.centre;
+		loaded.needleAxis = glm::normalize( glm::mat3( WorldOf( needle ) ) * V( 0.0f, 1.0f, 0.0f ) );
+		apart.push_back( needle );
+	}
 	AddBody( loaded.body, file.data, apart, superLeague );
 
 	// Checks: the frame where the classic one is on the screen, the display the instruments' shape

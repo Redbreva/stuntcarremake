@@ -2986,4 +2986,5 @@ void FillMainState( GameState *state )
 	state->camera.target_x = target_x;
 	state->camera.target_y = target_y;
 	state->camera.target_z = target_z;
+	state->race.speed = static_cast<float>(DEFAULT_FRAME_GAP) / frameGap;
 }
