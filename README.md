@@ -175,9 +175,9 @@ sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
 the Windows or web builds. F5 shows the frame rate.
 
-In these builds the track menu, the track preview and GAME OVER are panels with
-the keys on them, over the hi-res and the classic picture. With a gamepad
-connected they show its buttons, with the PlayStation symbols on one of those.
+In these builds the menus are panels with the keys on them, over the hi-res and
+the classic picture. With a gamepad connected they show its buttons, with the
+PlayStation symbols on one of those.
 
 On Linux:
 
@@ -194,14 +194,14 @@ On macOS, build with SDL 3 as described above, then:
 open build/StuntCarRacer.app --args --renderer=hires --audio=hires
 ```
 
-Without those two options the game looks and sounds as it always has.
+Without those two options the game looks and sounds as it always has, until you
+choose the hi-res picture or sounds on the settings page, which are then saved.
 
 F12 changes between the classic and the hi-res picture at any time, also during
-a race. The sounds change with the picture, unless the game was started with the
-sounds of the other one. For this, SDL 3 builds draw the classic picture with
-the GPU too when there is Vulkan or Metal; `--renderer=classic-gl` draws it with
-OpenGL as before, and F12 then does nothing. On a Mac keyboard F12 may need the
-fn key.
+a race, and the sounds with it. The settings page can change each on its own.
+For this, SDL 3 builds draw the classic picture with the GPU too when there is
+Vulkan or Metal; `--renderer=classic-gl` draws it with OpenGL as before, and F12
+then does nothing. On a Mac keyboard F12 may need the fn key.
 
 ## Smooth drawing
 
@@ -222,7 +222,9 @@ are saved in a text file as soon as they change:
 - Windows: `%APPDATA%\StuntCarRacer\settings.txt`
 
 On the web they last until the page is closed. Options such as `--wreck` count for that
-game only and are not saved. Delete the file to go back to the normal settings.
+game only and are not saved. A recorded race (`--record`, `--replay`) uses
+neither the file nor the settings page, so that it is the same on every computer.
+Delete the file to go back to the normal settings.
 
 [![Play on Youtube](https://img.youtube.com/vi/qKTFntQtG6E/0.jpg)](https://www.youtube.com/watch?v=qKTFntQtG6E)
 

@@ -77,15 +77,49 @@ static const struct
 	const WCHAR *text;
 	SettingType setting;
 	} SettingRows[] = {
+	{L"Picture", SETTING_PICTURE},
 	{L"Smooth drawing", SETTING_SMOOTH},
 	{L"Damage wrecks the car", SETTING_WRECK},
 	{L"Crane", SETTING_CRANE},
 	{L"Scenery", SETTING_SCENERY},
+	{L"Sounds", SETTING_SOUNDS},
 	{L"Sound volume", SETTING_VOLUME}
 };
 
 static MenuPageType trackMenuPage = MENU_MAIN;
 static long bar = 0;
+
+// The setting in a row of the settings page, or NUM_SETTINGS for the Back row
+static SettingType GetRowSetting (long row, const WCHAR **text)
+	{
+	for (long i = 0; i < NUM_ROWS(SettingRows); i++)
+		{
+		if (!IsSettingUsed(SettingRows[i].setting))
+			continue;
+		if (row-- == 0)
+			{
+			*text = SettingRows[i].text;
+			return SettingRows[i].setting;
+			}
+		}
+	*text = L"Back";
+	return NUM_SETTINGS;
+	}
+
+// The hi-res picture has fewer settings. When the picture changes, the bar stays on the same one
+static void KeepSettingsBar (bool opened)
+	{
+	static long previousRows = 0;
+	static SettingType previousSetting = NUM_SETTINGS;
+	const WCHAR *text;
+	long rows = 0;
+
+	while (GetRowSetting(rows, &text) != NUM_SETTINGS) ++rows;
+	if (!opened && (rows != previousRows))
+		for (bar = 0; (bar < rows) && (GetRowSetting(bar, &text) != previousSetting); ++bar);
+	previousRows = rows;
+	previousSetting = GetRowSetting(bar, &text);
+	}
 
 /*	======================================================================================= */
 /*	Function:		GetMenuPage																*/
@@ -113,6 +147,8 @@ MenuPageType GetMenuPage (void)
 		bar = ((page == MENU_MAIN) && (previousPage == MENU_SETTINGS)) ? SETTINGS_ROW : 0;
 	if ((page == MENU_TRACKS) && ((page != previousPage) || (TrackID != previousTrackID)))
 		bar = (TrackID == NO_TRACK) ? LEAGUE_ROW : FIRST_TRACK_ROW + TrackID;
+	if (page == MENU_SETTINGS)
+		KeepSettingsBar(page != previousPage);
 
 	previousPage = page;
 	previousTrackID = TrackID;
@@ -124,23 +160,6 @@ void OpenMenuPage (MenuPageType page)
 	GetMenuPage();		// see the page that is open now
 	trackMenuPage = page;
 	GetMenuPage();
-	}
-
-// The setting in a row of the settings page, or NUM_SETTINGS for the Back row
-static SettingType GetRowSetting (long row, const WCHAR **text)
-	{
-	for (long i = 0; i < NUM_ROWS(SettingRows); i++)
-		{
-		if (!IsSettingUsed(SettingRows[i].setting))
-			continue;
-		if (row-- == 0)
-			{
-			*text = SettingRows[i].text;
-			return SettingRows[i].setting;
-			}
-		}
-	*text = L"Back";
-	return NUM_SETTINGS;
 	}
 
 // Returns NULL for the pages whose rows are not fixed
@@ -171,7 +190,7 @@ static const MENU_ROW *GetPageRows (long *number)
 	}
 
 /*	======================================================================================= */
-/*	Function:		GetMenuBar, GetMenuRows, GetMenuText, GetMenuValue						*/
+/*	Function:		GetMenuBar, GetMenuRows, GetMenuRowParts, GetMenuText, GetMenuValue		*/
 /*																							*/
 /*	Description:	What to draw															*/
 /*	======================================================================================= */
@@ -189,39 +208,65 @@ long GetMenuRows (void)
 	return number;
 	}
 
-void GetMenuText (long row, WCHAR *text)
+void GetMenuRowParts (long row, MenuRowParts *parts)
 	{
 	long number;
 	const MENU_ROW *rows = GetPageRows(&number);
 	const WCHAR *name = L"Back";
+	SettingType setting = NUM_SETTINGS;
 
+	parts->key[0] = parts->value[0] = 0;
 	if (rows)
 		name = rows[row].text;
 	else if (GetMenuPage() == MENU_SETTINGS)
-		GetRowSetting(row, &name);
+		setting = GetRowSetting(row, &name);
 	else if (row == LEAGUE_ROW)
-		name = bSuperLeague ? L"League  < Super >" : L"League  < Standard >";
+		{
+		name = L"League";
+		StringCchPrintf( parts->key, MAX_MENU_KEY, L"L" );
+		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", bSuperLeague ? L"Super" : L"Standard" );
+		}
 	else if (row < TRACKS_BACK_ROW)
 		{
-		StringCchPrintf( text, MAX_MENU_TEXT, L"'%ld' -  %ls", row - FIRST_TRACK_ROW + 1, GetTrackName(row - FIRST_TRACK_ROW) );
-		return;
+		name = GetTrackName(row - FIRST_TRACK_ROW);
+		StringCchPrintf( parts->key, MAX_MENU_KEY, L"%ld", row - FIRST_TRACK_ROW + 1 );
 		}
-	StringCchPrintf( text, MAX_MENU_TEXT, L"%ls", name );
+	StringCchPrintf( parts->name, MAX_MENU_NAME, L"%ls", name );
+
+	if (setting == NUM_SETTINGS)
+		return;
+	const long value = GetGameSetting(setting);
+	if ((setting == SETTING_PICTURE) || (setting == SETTING_SOUNDS))
+		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"Hi-res" : L"Classic" );
+	else if (GetSettingMaximum(setting) == 1)
+		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"On" : L"Off" );
+	else
+		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ld", value );
+	}
+
+void GetMenuText (long row, WCHAR *text)
+	{
+	MenuRowParts parts;
+	GetMenuRowParts(row, &parts);
+
+	if (GetMenuPage() != MENU_TRACKS)
+		StringCchPrintf( text, MAX_MENU_TEXT, L"%ls", parts.name );
+	else if (parts.value[0])
+		StringCchPrintf( text, MAX_MENU_TEXT, L"%ls  < %ls >", parts.name, parts.value );
+	else if (parts.key[0])
+		StringCchPrintf( text, MAX_MENU_TEXT, L"'%ls' -  %ls", parts.key, parts.name );
+	else
+		StringCchPrintf( text, MAX_MENU_TEXT, L"%ls", parts.name );
 	}
 
 bool GetMenuValue (long row, WCHAR *text)
 	{
-	const WCHAR *name;
-	SettingType setting;
+	MenuRowParts parts;
+	GetMenuRowParts(row, &parts);
 
-	if ((GetMenuPage() != MENU_SETTINGS) || ((setting = GetRowSetting(row, &name)) == NUM_SETTINGS))
+	if ((GetMenuPage() != MENU_SETTINGS) || !parts.value[0])
 		return false;
-
-	const long value = GetGameSetting(setting);
-	if (GetSettingMaximum(setting) == 1)
-		StringCchPrintf( text, MAX_MENU_TEXT, L"< %ls >", value ? L"On" : L"Off" );
-	else
-		StringCchPrintf( text, MAX_MENU_TEXT, L"< %ld >", value );
+	StringCchPrintf( text, MAX_MENU_TEXT, L"< %ls >", parts.value );
 	return true;
 	}
 

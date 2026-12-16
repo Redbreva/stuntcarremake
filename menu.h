@@ -29,11 +29,23 @@ typedef enum
 	} MenuActionType;
 
 #define	MAX_MENU_TEXT	(80)
+#define	MAX_MENU_KEY	(4)
+#define	MAX_MENU_NAME	(40)
+#define	MAX_MENU_VALUE	(16)
+
+typedef struct
+	{
+	WCHAR key[MAX_MENU_KEY];		// the old key that does the same, or empty
+	WCHAR name[MAX_MENU_NAME];
+	WCHAR value[MAX_MENU_VALUE];	// what Left and Right change, or empty
+	} MenuRowParts;
 
 extern MenuPageType GetMenuPage (void);
 extern void OpenMenuPage (MenuPageType page);	// MENU_MAIN, MENU_TRACKS or MENU_SETTINGS
 extern long GetMenuRows (void);		// number of rows on the page
 extern long GetMenuBar (void);		// the row the bar is on
+extern void GetMenuRowParts (long row, MenuRowParts *parts);
+// The same as plain text, for the text menus
 extern void GetMenuText (long row, WCHAR *text);	// text has room for MAX_MENU_TEXT
 extern bool GetMenuValue (long row, WCHAR *text);	// for a second column, false if the row has none
 

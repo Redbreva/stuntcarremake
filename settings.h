@@ -18,9 +18,12 @@ typedef enum
 	SETTING_VOLUME,			// 0 to 10
 	SETTING_TRACK,			// the last track, 1 to 8
 	SETTING_SUPER_LEAGUE,	// the last league, 0 or 1
+	SETTING_PICTURE,		// 0 classic, 1 hi-res
+	SETTING_SOUNDS,			// 0 classic, 1 hi-res
 	NUM_SETTINGS
 	} SettingType;
 
+extern void SetNormalSetting (SettingType setting, long value);	// what it is until it is changed: before LoadSettings
 extern void LoadSettings (void);
 extern long GetSetting (SettingType setting);
 extern void SetSetting (SettingType setting, long value);	// also saves it, after LoadSettings

@@ -50,6 +50,7 @@
 #include "platform/input.h"
 #include "platform/timing.h"
 #include "platform/frame_stats.h"
+#include "audio/IAudio.h"
 #endif
 #include "core/replay.h"
 
@@ -105,7 +106,9 @@ int g_screenHeight = BASE_HEIGHT;
 static long frameGap = DEFAULT_FRAME_GAP;
 #ifdef USE_GPU
 static bool hiResShown = false;				// the picture is the hi-res renderer's, not the classic one's
-static bool canSwitchRenderer = false;		// F12 changes between them
+static bool canSwitchRenderer = false;		// F12 changes between them, and between the sounds
+static bool switchRenderer = false;			// do it before the next picture
+static bool hiResHeard = false, canSwitchSounds = false;	// the same for the sounds
 #endif
 // The track menu, the track preview and GAME OVER are panels (render/gpu/panels.h) and not text
 static bool menuPanels = false;
@@ -1400,6 +1403,14 @@ bool IsSettingUsed( SettingType setting )
 #ifndef SMOOTH_DRAWING
 	if (setting == SETTING_SMOOTH) return false;
 #endif
+#ifdef USE_GPU
+	if (setting == SETTING_PICTURE) return canSwitchRenderer;
+	if (setting == SETTING_SOUNDS) return canSwitchSounds;
+	// the hi-res picture is always smooth, and has only one countryside for each track
+	if ((setting == SETTING_SMOOTH) || (setting == SETTING_SCENERY)) return (GetGameSetting(SETTING_PICTURE) == 0);
+#else
+	if ((setting == SETTING_PICTURE) || (setting == SETTING_SOUNDS)) return false;
+#endif
 #ifndef linux
 	if (setting == SETTING_VOLUME) return false;
 #endif
@@ -1416,6 +1427,10 @@ long GetGameSetting( SettingType setting )
 		case SETTING_WRECK:		return bWreckEndsRace;
 		case SETTING_CRANE:		return bCrane;
 		case SETTING_SCENERY:	return GetSceneryType();
+#ifdef USE_GPU
+		case SETTING_PICTURE:	return hiResShown != switchRenderer;
+		case SETTING_SOUNDS:	return hiResHeard;
+#endif
 		default:				return GetSetting(setting);
 		}
 	}
@@ -1434,6 +1449,10 @@ static void UseSetting( SettingType setting, long value )
 		case SETTING_VOLUME:	sound_set_level(value); break;
 #endif
 		case SETTING_SUPER_LEAGUE:	bSuperLeague = (value != 0); break;
+#ifdef USE_GPU
+		case SETTING_PICTURE:	switchRenderer = ((value != 0) != hiResShown); break;
+		case SETTING_SOUNDS:	hiResHeard = (value != 0); HearHiResAudio(hiResHeard); break;
+#endif
 		default:				break;
 		}
 	}
@@ -1443,16 +1462,16 @@ void ChangeGameSetting( SettingType setting, long value )
 	SetSetting(setting, value);
 	UseSetting(setting, value);
 
-	if ((setting == SETTING_VOLUME) && HitCarSoundBuffer)
-		HitCarSoundBuffer->Play(0, 0, 0);	// to hear the new volume
+	if (((setting == SETTING_VOLUME) || (setting == SETTING_SOUNDS)) && HitCarSoundBuffer)
+		HitCarSoundBuffer->Play(0, 0, 0);	// to hear the difference
 	}
 
-// When the game starts. The sound isn't ready yet, so main sets the volume
+// When the game starts. The picture and the sound aren't ready yet, so main sets theirs
 static void UseSavedSettings( void )
 	{
 	LoadSettings();
 	for (long i = 0; i < NUM_SETTINGS; i++)
-		if (i != SETTING_VOLUME) UseSetting((SettingType)i, GetSetting((SettingType)i));
+		if ((i != SETTING_VOLUME) && (i != SETTING_PICTURE) && (i != SETTING_SOUNDS)) UseSetting((SettingType)i, GetSetting((SettingType)i));
 	}
 
 
@@ -2491,7 +2510,6 @@ void OnWindowResized( int width, int height );
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
 #ifdef USE_GPU
 static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has been used
-static bool switchRenderer = false;	// F12 pressed: change before the next picture
 #endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
@@ -2550,7 +2568,18 @@ void GameKeyDown( UINT key, bool repeat )
 
 #ifdef USE_GPU
 	case SDLK_F12:
-		if (!repeat) switchRenderer = !switchRenderer;
+		if (!repeat && canSwitchRenderer)
+		{
+			// the sounds go with the picture
+			long hires = !GetGameSetting(SETTING_PICTURE);
+			SetSetting(SETTING_PICTURE, hires);
+			UseSetting(SETTING_PICTURE, hires);
+			if (canSwitchSounds)
+			{
+				SetSetting(SETTING_SOUNDS, hires);
+				UseSetting(SETTING_SOUNDS, hires);
+			}
+		}
 		break;
 #endif
 
@@ -2702,18 +2731,47 @@ void GameKeyUp( UINT key )
 }
 
 #ifdef USE_GPU
+static void CopyPanelText( char *to, size_t size, const WCHAR *from )
+{
+	if (snprintf( to, size, "%ls", from ) < 0)
+		to[0] = 0;
+}
+
 void GetPanelMenu( PanelMenu *menu )
 {
-	menu->page = !menuPanels ? PanelMenu::NONE : (GameMode == TRACK_MENU) ? PanelMenu::TRACKS :
-				 (GameMode == TRACK_PREVIEW) ? PanelMenu::PREVIEW : (GameMode == GAME_OVER) ? PanelMenu::GAME_ENDED :
-				 (!raceFinished && CranePrompt() == 2) ? PanelMenu::ON_CRANE : PanelMenu::NONE;
-	for (long i = 0; i < NUM_TRACKS; i++)
-		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
-	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
+	menu->page = PanelMenu::NONE;
+	if (menuPanels)
+		switch (GetMenuPage())
+		{
+		case MENU_MAIN:			menu->page = PanelMenu::MAIN; break;
+		case MENU_TRACKS:		menu->page = PanelMenu::TRACKS; break;
+		case MENU_SETTINGS:		menu->page = PanelMenu::SETTINGS; break;
+		case MENU_PREVIEW:		menu->page = PanelMenu::PREVIEW; break;
+		case MENU_PAUSED:		menu->page = PanelMenu::PAUSED; break;
+		case MENU_GAME_OVER:	menu->page = PanelMenu::GAME_ENDED; break;
+		case MENU_NONE:
+			if (GameMode == GAME_IN_PROGRESS && !raceFinished && CranePrompt() == 2)
+				menu->page = PanelMenu::ON_CRANE;
+			break;
+		}
+	const long mostRows = sizeof(menu->rows) / sizeof(menu->rows[0]), rows = GetMenuRows();
+	menu->rowCount = static_cast<int>((rows < mostRows) ? rows : mostRows);
+	menu->bar = static_cast<int>(GetMenuBar());
+	for (int i = 0; i < menu->rowCount; i++)
+	{
+		MenuRowParts parts;
+		GetMenuRowParts( i, &parts );
+		CopyPanelText( menu->rows[i].key, sizeof(menu->rows[i].key), parts.key );
+		CopyPanelText( menu->rows[i].text, sizeof(menu->rows[i].text), parts.name );
+		CopyPanelText( menu->rows[i].value, sizeof(menu->rows[i].value), parts.value );
+	}
+	menu->track[0] = 0;
+	if (TrackID != NO_TRACK)
+		CopyPanelText( menu->track, sizeof(menu->track), GetTrackName(TrackID) );
 	menu->superLeague = bSuperLeague;
 	menu->joystick = GamepadConnected();
 	menu->canSwitch = canSwitchRenderer;
-	menu->scenery = !hiResShown;
+	menu->scenery = IsSettingUsed(SETTING_SCENERY);
 	menu->plainKeys = true;
 	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
 }
@@ -2805,8 +2863,8 @@ void em_main_loop()
 #endif
 
 #ifdef USE_GPU
-// F12: change between the classic and the hi-res picture, and their sounds. Nothing of the game
-// changes: they only draw and play it. The ones not in use are kept, so changing back is quick.
+// Change between the classic and the hi-res picture. Nothing of the game changes: they only draw it.
+// The one not in use is kept, so changing back is quick.
 static void SwitchRenderer( void )
 {
 	switchRenderer = false;
@@ -2825,7 +2883,6 @@ static void SwitchRenderer( void )
 	int width, height;
 	PlatformDrawableSize( &width, &height );
 	renderer->Resize( width, height );	// the window may have changed since it was last shown
-	HearHiResAudio( hiResShown );
 }
 #endif
 
@@ -2981,6 +3038,14 @@ int main(int argc, const char** argv)
 	for (int i=1; i<argc; i++)
 		if (!strcmp(argv[i], "--record") || !strcmp(argv[i], "--replay"))
 			recorded = true;
+#ifdef USE_GPU
+#ifdef STUNT_DEFAULT_RENDERER
+	SetNormalSetting(SETTING_PICTURE, !strcmp(STUNT_DEFAULT_RENDERER, "hires"));
+#endif
+#ifdef STUNT_DEFAULT_AUDIO
+	SetNormalSetting(SETTING_SOUNDS, !strcmp(STUNT_DEFAULT_AUDIO, "hires"));
+#endif
+#endif
 	if (!recorded)
 		UseSavedSettings();
 
@@ -2998,6 +3063,9 @@ int main(int argc, const char** argv)
 	const char *rendererName = STUNT_DEFAULT_RENDERER;	// set by CMake (the Mac app: hires)
 #else
 	const char *rendererName = "classic";
+#endif
+#ifdef USE_GPU
+	rendererName = GetSetting(SETTING_PICTURE) ? "hires" : "classic";
 #endif
 	const char *audioName = NULL;
 	bool modelViewer = false;
@@ -3161,15 +3229,19 @@ int main(int argc, const char** argv)
 	// Disable texture mapping by default (only DrawTrack() enables it)
 	pd3dDevice.SetTextureStageState( 0, D3DTSS_COLOROP, D3DTOP_DISABLE );
 
+#ifdef USE_GPU
+	if (!audioName) audioName = GetSetting(SETTING_SOUNDS) ? "hires" : "classic";
+	hiResHeard = !strcmp(audioName, "hires");
+	canSwitchSounds = canSwitchRenderer && (hiResHeard || !strcmp(audioName, "classic"));
+#endif
 #ifdef STUNT_DEFAULT_AUDIO
 	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
 #else
 	if (!audioName) audioName = "classic";
 #endif
 #ifdef USE_GPU
-	// F12 changes the sounds with the picture, if they go together to begin with
-	if (canSwitchRenderer && !strcmp(audioName, hiResShown ? "hires" : "classic"))
-		audio = CreateBothAudio( hiResShown );
+	if (canSwitchSounds)
+		audio = CreateBothAudio( hiResHeard );
 	else
 #endif
 	audio = CreateAudio( audioName );
