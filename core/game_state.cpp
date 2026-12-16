@@ -18,7 +18,7 @@
 extern GameModeType GameMode;
 extern long TrackID, bTrackDrawMode, NumTrackPieces, StartLinePiece;
 extern TRACK_PIECE Track[MAX_PIECES_PER_TRACK];
-extern bool bSuperLeague, bPaused, raceFinished, raceWon;
+extern bool bSuperLeague, bPaused, raceFinished, raceWon, carWrecked;
 extern double gameStartTime, gameEndTime;
 extern long new_damage, nholes, boostReserve, boost_activated;
 extern long StandardBoost, SuperBoost;
@@ -70,6 +70,7 @@ const GameState &CurrentGameState( void )
 	state.race.super_league = bSuperLeague;
 	state.race.finished = raceFinished;
 	state.race.won = raceWon;
+	state.race.wrecked = carWrecked;
 	state.race.paused = bPaused;
 	state.race.track_draw_mode = bTrackDrawMode;
 	state.race.start_piece = StartLinePiece;

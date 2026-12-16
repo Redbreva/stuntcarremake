@@ -298,7 +298,7 @@ void BuildDamageLights( std::vector<ModelVertex> &out )
 	}
 	for (int j = 0; j < HOLE_LIGHTS; j++)
 	{
-		float x = -7.2f + 14.4f * j / (HOLE_LIGHTS - 1);
+		float x = 7.2f - 14.4f * j / (HOLE_LIGHTS - 1);		// from the right, as the holes
 		Material led = MakeMaterial( 0x202020, 0.0f, 0.1f, PATTERN_LED, 2.0f + j );
 		b.Ellipsoid( onBand( x, holeRow, 0.0f ), V( 0.36f ), led, 8, 5 );
 	}
