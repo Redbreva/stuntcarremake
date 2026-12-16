@@ -25,9 +25,13 @@ const Section TUB[] = {
 	{ 20.0f, 33.0f, -30.0f, 23.0f },
 	{ 58.0f, 30.0f, -30.0f, 18.0f },
 	{ 100.0f, 25.0f, -29.0f, 10.0f },
-	{ 145.0f, 17.0f, -26.0f, 0.0f },
-	{ 170.0f, 8.0f, -21.0f, -9.0f },
+	{ 145.0f, 19.0f, -27.8f, -2.5f },
+	{ 162.0f, 17.0f, -27.0f, -8.6f },
+	{ 174.0f, 17.5f, -26.0f, -12.0f },
 };
+
+// The body leans nose down about the front axle, which lifts its tail (HIGH_RAKE in build_car.py)
+const float HIGH_RAKE = 2.4f * PI / 180.0f;
 
 // A cross-section ring starting at the right-hand beltline, over the top to the left one (the
 // first DECK + 1 points), then down and round underneath back to the start
@@ -126,14 +130,21 @@ void BuildCarModel( CarModel &car, bool superLeague )
 
 	ModelBuilder b;
 
-	// Where the wheels are: the classic car's corners (x from W/4 to W/2, z at +-L/2), on the ground
-	const float frontR = 24.0f, rearR = 29.0f;
-	car.wheelCentre[0] = V( -60.0f, CAR_GROUND + frontR, 128.0f );
-	car.wheelCentre[1] = V( 60.0f, CAR_GROUND + frontR, 128.0f );
+	// Where the wheels are: the classic car's corners (z at +-L/2), on the ground. As in Models/car.glb:
+	// the front tyres' inner sides are the classic car's (x = W/4), but they're narrower
+	const float frontR = 24.0f, rearR = 35.0f, frontWidth = 24.0f;
+	car.wheelCentre[0] = V( -56.0f, CAR_GROUND + frontR, 128.0f );
+	car.wheelCentre[1] = V( 56.0f, CAR_GROUND + frontR, 128.0f );
 	car.wheelCentre[2] = V( -59.0f, CAR_GROUND + rearR, -128.0f );
 	car.wheelCentre[3] = V( 59.0f, CAR_GROUND + rearR, -128.0f );
 	car.wheelRadius[0] = car.wheelRadius[1] = frontR;
 	car.wheelRadius[2] = car.wheelRadius[3] = rearR;
+
+	// Everything but the wheels, the suspension and the spoiler leans
+	const V axle( 0.0f, CAR_GROUND + frontR, 128.0f );
+	const glm::mat4 level = b.transform;
+	const glm::mat4 lean = glm::translate( glm::rotate( glm::translate( level, axle ), HIGH_RAKE, V( 1, 0, 0 ) ), -axle );
+	b.transform = lean;
 
 	// The tub: painted below the beltline, a white deck on top
 	std::vector<std::vector<V> > rings;
@@ -146,6 +157,7 @@ void BuildCarModel( CarModel &car, bool superLeague )
 	b.LoftPart( rings, 6, BODY, deckFirst + deckCount - 1, RING - deckCount + 2 );
 	b.Polygon( rings.front(), BODY );
 	b.Polygon( rings.back(), BODY );
+	b.Polygon( RoundedRect( 15.5f, 5.0f, 4.5f, 174.2f, CORNER, -19.0f ), SOOT );		// the mouth
 
 	// The cockpit opening: a padded rim, and the dark inside
 	{
@@ -205,17 +217,18 @@ void BuildCarModel( CarModel &car, bool superLeague )
 	{
 		b.Tube( { V( s * 23.5f, 69.6f, -36 ), V( s * 23.5f, 69.2f, 42 ) }, cage, 12, CAGE );					// top rails
 		b.Tube( { V( s * 24.0f, 66, -37 ), V( s * 21.0f, 7, -120 ) }, cage * 0.9f, 12, CAGE );				// rear stays
-		b.Tube( { V( s * 31.5f, 22, 41 ), V( s * 22.0f, 12, 128 ) }, cage * 0.9f, 12, CAGE );					// front bars
+		b.CurvedTube( { V( s * 31.5f, 22, 41 ), V( s * 28.5f, 8, 62 ), V( s * 26.0f, -6, 98 ), V( s * 18.0f, -8, 116 ) }, 6, cage * 0.9f, 12, CAGE );	// front bars
 		b.CurvedTube( { V( s * 31.0f, -10, -100 ), V( s * 37.0f, -7, -84 ), V( s * 37.5f, -6, 0 ), V( s * 37.0f, -7, 50 ), V( s * 30.5f, -10, 64 ) }, 6, 2.0f, 12, CHROME );	// nerf bars
 		b.Polygon( { V( s * 33.2f, -14, -60 ), V( s * 33.2f, 8, -60 ), V( s * 33.4f, 8, 10 ), V( s * 33.4f, -14, 10 ) }, CARBON );		// side panel
 	}
 	b.Tube( { V( -28, 20, -33.5f ), V( 23, 68, -36 ) }, cage * 0.9f, 12, CAGE );		// diagonal
+	b.Tube( { V( -30.6f, 36, 40.5f ), V( 30.6f, 36, 40.5f ) }, cage * 0.9f, 12, CAGE );	// the bar over the dashboard
 	// padding on the main hoop behind the helmet
 	b.Tube( { V( -14, 69.5f, -36 ), V( 14, 69.5f, -36 ) }, 4.0f, 14, PAD, true, true );
 
-	// Bumpers
-	b.CurvedTube( { V( -15, -17, 160 ), V( -12, -15, 175 ), V( 0, -14, 178 ), V( 12, -15, 175 ), V( 15, -17, 160 ) }, 6, 1.8f, 12, CHROME, true, true );
+	// The rear bumper
 	b.CurvedTube( { V( -22, -14, -146 ), V( -20, -10, -160 ), V( 0, -9, -164 ), V( 20, -10, -160 ), V( 22, -14, -146 ) }, 6, 1.8f, 12, CHROME, true, true );
+	b.transform = level;
 	// A low spoiler: an upside-down wing section (it pushes down), its trailing edge raised, a little
 	// above the rear tyres' tops and as wide as they are, on two pylons from the tail
 	{
@@ -256,6 +269,7 @@ void BuildCarModel( CarModel &car, bool superLeague )
 			b.RoundedBox( V( s * 16.0f, base - 12.5f, lead - chord * 0.5f ), V( 1.0f, 13.5f, 8.0f ), 0.8f, CARBON, 1 );
 	}
 
+	b.transform = lean;
 	// tail lights
 	b.Ellipsoid( V( -10, -4, -151.5f ), V( 3.2f, 2.0f, 1.0f ), REDLIGHT, 12, 6 );
 	b.Ellipsoid( V( 10, -4, -151.5f ), V( 3.2f, 2.0f, 1.0f ), REDLIGHT, 12, 6 );
@@ -282,12 +296,11 @@ void BuildCarModel( CarModel &car, bool superLeague )
 			b.Lathe( { glm::vec2( 1.9f, 0.0f ), glm::vec2( 1.8f, 4.0f ), glm::vec2( 2.2f, 6.0f ), glm::vec2( 2.9f, 7.0f ), glm::vec2( 2.6f, 7.4f ),
 					   glm::vec2( 1.6f, 6.8f ) }, at, V( 0, 1, 0 ), 16, CHROME );
 		}
-	// the belt drive at the front, and the radiator in the nose
+	// the belt drive at the front
 	b.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 5.5f, 0.0f ), glm::vec2( 5.5f, 2.5f ), glm::vec2( 0.0f, 2.5f ) }, V( 0, 30, 112 ), V( 0, 0, 1 ), 24, ALLOY );
 	b.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 5.0f, 0.0f ), glm::vec2( 5.0f, 2.5f ), glm::vec2( 0.0f, 2.5f ) }, V( 0, 12, 126 ), V( 0, 0, 1 ), 24, ALLOY );
 	b.Tube( { V( -5.6f, 30, 113 ), V( -5.2f, 12, 127 ) }, 0.9f, 6, BLACK );
 	b.Tube( { V( 5.6f, 30, 113 ), V( 5.2f, 12, 127 ) }, 0.9f, 6, BLACK );
-	b.RoundedBox( V( 0, -6, 150 ), V( 13, 10, 2 ), 1.0f, MakeMaterial( 0x2a2b2d, 0.8f, 0.5f, PATTERN_CAST ) );
 	for (int s = -1; s <= 1; s += 2)
 	{
 		// spark plug leads, from the distributor at the back of the engine
@@ -303,12 +316,13 @@ void BuildCarModel( CarModel &car, bool superLeague )
 			// the open end, black inside
 			glm::vec3 end = pipe.back(), dir = glm::normalize( pipe.back() - pipe[pipe.size() - 2] );
 			b.Tube( { end - dir * 3.0f, end - dir * 0.1f }, 2.3f, 14, SOOT, true, false );
-			flameAt.push_back( end - dir * 0.8f );
-			flameDir.push_back( dir );
+			flameAt.push_back( V( lean * glm::vec4( end - dir * 0.8f, 1.0f ) ) );
+			flameDir.push_back( V( lean * glm::vec4( dir, 0.0f ) ) );
 		}
 		b.RoundedBox( V( s * 15.5f, 10, 95 ), V( 1.2f, 3.5f, 28 ), 1.0f, ALLOY );		// header flange
 	}
 	b.Tube( { V( 0, 7, 64 ), V( 0, -16, -110 ) }, 3.0f, 12, STEEL );		// the propshaft tunnel
+	b.transform = level;
 	BuildFlames( car.flame, flameAt, flameDir, 2.5f, 20.0f );
 
 	// Suspension: wishbones and coil-overs at the front, a live axle at the back
@@ -320,18 +334,18 @@ void BuildCarModel( CarModel &car, bool superLeague )
 		float hub = s * (front ? 41.0f : 37.0f);
 		if (front)
 		{
-			b.Tube( { V( s * 26.0f, -24, c.z - 16 ), V( hub, c.y - 7, c.z ), V( s * 26.0f, -24, c.z + 14 ) }, 1.3f, 8, STEEL );
-			b.Tube( { V( s * 25.0f, -4, c.z - 13 ), V( hub, c.y + 8, c.z ), V( s * 24.0f, -4, c.z + 11 ) }, 1.2f, 8, STEEL );
+			b.Tube( { V( s * 21.4f, -20, c.z - 16 ), V( hub, c.y - 7, c.z ), V( s * 17.5f, -20, c.z + 14 ) }, 1.3f, 8, STEEL );
+			b.Tube( { V( s * 22.0f, -7, c.z - 16 ), V( hub, c.y + 8, c.z ), V( s * 15.9f, -7, c.z + 14 ) }, 1.2f, 8, STEEL );
 			b.RoundedBox( V( hub - s * 1.5f, c.y, c.z ), V( 2.0f, 9.0f, 3.0f ), 1.2f, BLOCK );		// upright
 			b.Tube( { V( hub - s * 2.0f, c.y, c.z ), V( hub + s * 4.0f, c.y, c.z ) }, 2.2f, 12, STEEL, false, true );	// stub axle
 		}
 		else
 		{
 			b.Tube( { V( s * 18.0f, c.y, c.z ), V( hub + s * 4.0f, c.y, c.z ) }, 3.2f, 14, BLOCK, false, true );		// axle tube
-			b.Tube( { V( s * 22.0f, -22, c.z + 30 ), V( s * 30.0f, c.y - 6, c.z + 2 ) }, 1.4f, 8, STEEL );					// trailing link
+			b.Tube( { V( s * 22.0f, -13, c.z + 30 ), V( s * 30.0f, c.y - 6, c.z + 2 ) }, 1.4f, 8, STEEL );					// trailing link
 		}
 		// coil-over: damper body, rod, and the spring round it
-		V top( s * 24.0f, front ? 10.0f : 12.0f, c.z + (front ? -6.0f : 8.0f) ), bottom( hub - s * 4.0f, c.y - 2.0f, c.z + (front ? -2.0f : 4.0f) );
+		V top( s * 24.0f, front ? 10.2f : 22.4f, c.z + (front ? -5.0f : 9.0f) ), bottom( hub - s * 4.0f, c.y - 2.0f, c.z + (front ? -2.0f : 4.0f) );
 		V along = glm::normalize( bottom - top );
 		float length = glm::length( bottom - top );
 		b.Tube( { top, top + along * (length * 0.55f) }, 1.7f, 12, MakeMaterial( 0x2b2c30, 0.6f, 0.4f, PATTERN_PLAIN ), true, true );
@@ -357,7 +371,7 @@ void BuildCarModel( CarModel &car, bool superLeague )
 	for (int w = 0; w < 4; w++)
 	{
 		V c = car.wheelCentre[w];
-		float r = car.wheelRadius[w], width = w < 2 ? 32.0f : 40.0f;
+		float r = car.wheelRadius[w], width = w < 2 ? frontWidth : 40.0f;
 		b.Lathe( { glm::vec2( 0.0f, -width / 2 ), glm::vec2( r, -width / 2 ), glm::vec2( r, width / 2 ), glm::vec2( 0.0f, width / 2 ) }, c, V( 1, 0, 0 ), 24, BLACK );
 	}
 	b.BakeOcclusion( 40.0f );
@@ -365,7 +379,7 @@ void BuildCarModel( CarModel &car, bool superLeague )
 	car.body.swap( b.vertices );
 
 	ModelBuilder f;
-	BuildWheel( f, frontR, 32.0f, true );
+	BuildWheel( f, frontR, frontWidth, true );
 	f.BakeOcclusion( 12.0f );
 	car.frontWheel.swap( f.vertices );
 	ModelBuilder r;
