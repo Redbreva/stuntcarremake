@@ -315,6 +315,8 @@ const float COCKPIT_DAMAGE_FULL = 238.0f;		// COCKPIT_TOP_WIDTH (Car.h): the dam
 const float COCKPIT_FULL_LOCK = 15.0f;			// left_right_value at full lock
 const float COCKPIT_STEERING_TURN = kPi / 6;	// how far the steering wheel turns then (a twelfth of a turn)
 const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)
+const float COCKPIT_SPEED_TURN = kPi / 3;		// the game speed's needle: for each time the speed doubles
+const float COCKPIT_SPEED_END = kPi * 0.78f;	// and no further than this
 
 // A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
@@ -349,9 +351,10 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *modelShadowPipeline;	// and their shadows
 	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
 	Mesh carFlame, cockpitFlame;
-	Mesh cockpitSteering;
+	Mesh cockpitSteering, cockpitNeedle;
 	float steeringTurn;						// the steering wheel's angle (radians), easing towards the steering
-	Uint64 steeringTime;					// when it was last moved (SDL_GetTicksNS)
+	float needleTurn;						// the same for the needle of the game's speed
+	Uint64 steeringTime;					// when they were last moved (SDL_GetTicksNS)
 	SDL_GPUTexture *blankTexture;					// for the models' instruments sampler when there are none
 	SDL_GPUTexture *instruments, *instrumentsMsaa, *instrumentsDepth;	// the cockpit's display, drawn each picture
 	Mesh cockpitBody, cockpitWheel, cockpitArms;
@@ -401,8 +404,8 @@ struct GpuRenderer : public IRenderer
 		sky = ground = track = scenery = carBody = frontWheel = rearWheel = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
 		carFlame = cockpitFlame = none;
-		cockpitSteering = none;
-		steeringTurn = 0.0f;
+		cockpitSteering = cockpitNeedle = none;
+		steeringTurn = needleTurn = 0.0f;
 		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
 		cockpitBody = cockpitWheel = cockpitArms = damageLights = none;
@@ -483,7 +486,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering };
+		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -1528,6 +1531,8 @@ struct GpuRenderer : public IRenderer
 		cockpitFlame = UploadVertices( cockpitModel.flame.data(), static_cast<Uint32>(cockpitModel.flame.size()), sizeof(ModelVertex) );
 		ReleaseMesh( cockpitSteering );
 		cockpitSteering = UploadVertices( cockpitModel.steering.data(), static_cast<Uint32>(cockpitModel.steering.size()), sizeof(ModelVertex) );
+		ReleaseMesh( cockpitNeedle );
+		cockpitNeedle = UploadVertices( cockpitModel.needle.data(), static_cast<Uint32>(cockpitModel.needle.size()), sizeof(ModelVertex) );
 	}
 
 	// The cockpit's display, in its texture's pixels (INSTRUMENTS_WIDTH by INSTRUMENTS_HEIGHT): lap,
@@ -1641,8 +1646,8 @@ struct GpuRenderer : public IRenderer
 	// The cockpit, from the driver's eye: eye is the eye's place in the world (cockpit_model.h:
 	// +z ahead, +y up, +x right)
 	// Where the cockpit's parts are this picture, for drawing them and for their shadows: the body
-	// first, then the steering wheel and the front wheels and their arms. Call once a picture (the
-	// steering wheel eases towards the steering).
+	// first, then the steering wheel, a dial's needle, and the front wheels and their arms. Call once a
+	// picture (the steering wheel eases towards the steering).
 	int CockpitParts( const GameState &state, const glm::mat4 &eye, Caster *parts )
 	{
 		const PlayerView &p = state.player;
@@ -1652,16 +1657,26 @@ struct GpuRenderer : public IRenderer
 
 		// The steering wheel, turned with the steering: eased, as hands would turn it, and a
 		// twelfth of a turn at full lock (clockwise, as the driver sees it, to the right)
+		Uint64 now = SDL_GetTicksNS();
+		float seconds = steeringTime ? static_cast<float>( static_cast<double>(now - steeringTime) / 1e9 ) : 0.0f;
+		steeringTime = now;
 		if (cockpitSteering.buffer)
 		{
-			Uint64 now = SDL_GetTicksNS();
-			float seconds = steeringTime ? static_cast<float>( static_cast<double>(now - steeringTime) / 1e9 ) : 0.0f;
-			steeringTime = now;
 			float target = static_cast<float>(p.steering) / COCKPIT_FULL_LOCK * COCKPIT_STEERING_TURN;
 			steeringTurn += (target - steeringTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
 			glm::mat4 s = glm::translate( eye, cockpitModel.steeringCentre );
 			Caster steering = { &cockpitSteering, glm::rotate( s, steeringTurn, cockpitModel.steeringAxis ), true };
 			parts[count++] = steering;
+		}
+
+		// The needle for the game's speed: straight up for the normal one, to the left when it's slower
+		if (cockpitNeedle.buffer)
+		{
+			float target = glm::clamp( log2f( state.race.speed ) * COCKPIT_SPEED_TURN, -COCKPIT_SPEED_END, COCKPIT_SPEED_END );
+			needleTurn += (target - needleTurn) * (1.0f - expf( -seconds / COCKPIT_STEERING_EASE ));
+			glm::mat4 n = glm::translate( eye, cockpitModel.needleCentre );
+			Caster needle = { &cockpitNeedle, glm::rotate( n, needleTurn, cockpitModel.needleAxis ), true };
+			parts[count++] = needle;
 		}
 
 		// The front wheels, turning as the classic's pictures do, and pushed up when they're below

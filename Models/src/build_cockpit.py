@@ -255,6 +255,12 @@ def build_cockpit_body(mats):
     p_v = (panel_fn(0.0, 1.0) - panel_fn(0.0, 0.0)).normalized()
     panel_n = p_u.cross(p_v).normalized()  # faces driver (+Y/+Z)
 
+    # The dial to the right of the display shows the game's speed (F9 and F10): straight up, at the
+    # green mark, for the normal one. The marks are for a quarter, half, double and four times it.
+    # The needle is an object of its own, "speed_needle", which the game turns.
+    speed_needle = None
+    face = Matrix((-p_u, -p_v, panel_n)).transposed().to_4x4()  # from a dial's face: y up, z to the driver
+
     for s in (-1, 1):
         for k in range(2):
             at = panel_fn(s * (dw_cm + 4.3 + k * 5.2), 0.36) + panel_n * 0.001
@@ -268,6 +274,26 @@ def build_cockpit_body(mats):
             ]
             parts.append(create_lathe_axis(f"GaugeBezel_{s}_{k}", bezel_prof, at, panel_n, 24, mats["chrome"]))
             parts.append(create_lathe_axis(f"GaugeGlass_{s}_{k}", [(0.0, 0.0055), (0.019, 0.0055)], at, panel_n, 24, mats["visor"]))
+            if s > 0 and k == 0:
+                place = Matrix.Translation(at) @ face
+
+                def on_dial(name, x, y, half_x, half_y, mat, angle=0.0):
+                    # angle: clockwise, as the driver sees it, about the dial's middle (x is to the right)
+                    box = create_rounded_box(name, (-x, y, 0.0064), (half_x, half_y, 0.0003), 0.0001, mats[mat], segments=1)
+                    box.data.transform(place @ Matrix.Rotation(math.radians(angle), 4, "Z"))
+                    parts.append(box)
+
+                on_dial("SpeedMark_1", 0.0, 0.0158, 0.0014, 0.0026, "glow_green")
+                for angle in (-120, -60, 60, 120):
+                    on_dial(f"SpeedMark_{angle}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", angle)
+                on_dial("SpeedMinus", -0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
+                on_dial("SpeedPlusAcross", 0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
+                on_dial("SpeedPlusUp", 0.0080, -0.0105, 0.0006, 0.0026, "glow_marks")
+
+                speed_needle = create_rounded_box("speed_needle", (0.0, 0.0058, 0.0), (0.0011, 0.0088, 0.0006), 0.0004, mats["glow_needle"], segments=1)
+                speed_needle.matrix_world = Matrix.Translation(at + panel_n * 0.0074) @ face
+                parts.append(create_ellipsoid(f"GaugePin_{s}_{k}", at + panel_n * 0.0080, (0.0025, 0.0020, 0.0025), mats["chrome"], 10, 6))
+                continue
             # Glowing orange needle slightly rotated in panel plane
             ang = 0.35 * s + 0.25 * k
             needle_c = at + panel_n * 0.0068 + Vector((s * 0.002, 0.0, 0.003))
@@ -379,7 +405,7 @@ def build_cockpit_body(mats):
             flames.append(empty)
             flame_idx += 1
 
-    return parts, flames, (steering_parts, sw_centre, sw_axis)
+    return parts, flames, (steering_parts, sw_centre, sw_axis), speed_needle
 
 
 def build_cockpit_arms(arm_pivot_r, wheel_centre_r, hub_inset, mats):
@@ -535,6 +561,7 @@ def main():
         "visor": make_material("visor_dark", 0x0D1012, metallic=0.0, roughness=0.05),
         "display": make_material("display_screen", 0x0A1418, metallic=0.0, roughness=0.05),
         "glow_needle": make_material("glow_needle", 0xFF6A10, metallic=0.0, roughness=0.40),
+        "glow_marks": make_material("glow_marks", 0xC8D8DC, metallic=0.0, roughness=0.40),
         "glow_green": make_material("glow_green", 0x30FF40, metallic=0.0, roughness=0.20),
         "glow_amber": make_material("glow_amber", 0xFFB020, metallic=0.0, roughness=0.20),
         "plain_soot": make_material("plain_soot", 0x0B0B0B, metallic=0.0, roughness=0.95),
@@ -564,7 +591,7 @@ def main():
     cockpit_arms = build_cockpit_arms(arm_pivot_r, wheel_centre_r, hub_inset, mats)
 
     # 2. Static cockpit body
-    body_parts, _flames, steering = build_cockpit_body(mats)
+    body_parts, _flames, steering, _needle = build_cockpit_body(mats)
     cockpit_body = body_parts[0]
     cockpit_body.name = "cockpit_body"
     join_into_target(cockpit_body, body_parts[1:])
