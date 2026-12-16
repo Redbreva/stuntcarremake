@@ -137,6 +137,7 @@ extern long TrackID;
 extern long boostReserve, boostUnit, StandardBoost, SuperBoost;
 extern long INITIALISE_PLAYER;
 extern bool raceFinished, raceWon;
+extern bool bWreckEndsRace, carWrecked;
 extern long lapNumber[];
 
 // League / Super League variable
@@ -1580,7 +1581,9 @@ void RenderText( double fTime )
 
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*12*textScale) );
 
-					if (raceWon)
+					if (carWrecked)
+						txtHelperLarge.DrawTextLine( L"WRECKED" );
+					else if (raceWon)
 						txtHelperLarge.DrawTextLine( L"RACE WON" );
 					else
 						txtHelperLarge.DrawTextLine( L"RACE LOST" );
@@ -2676,7 +2679,9 @@ int main(int argc, const char** argv)
 	bool modelViewer = false;
 
 	for (int i=1; i<argc; i++) {
-		if(!strcmp(argv[i], "-f"))
+		if(!strcmp(argv[i], "--wreck"))
+			bWreckEndsRace = true;
+		else if(!strcmp(argv[i], "-f"))
 			fullscreen = 1;
 		else if(!strcmp(argv[i], "--fullscreen"))
 			fullscreen = 1;
@@ -2770,6 +2775,7 @@ int main(int argc, const char** argv)
 		printf("\t--checksums <file>\tWrite a checksum of the game state for each tick\n");
 		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
 		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
+		printf("\t--wreck\t\t\tToo much damage wrecks the car and loses the race\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");
