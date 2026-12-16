@@ -68,6 +68,7 @@ struct FrameMenu
 	int track;					// the one chosen, 0 to 7, or -1
 	bool superLeague;
 	bool joystick;				// F8: show the gamepad's buttons
+	bool canSwitch;				// F12 changes between classic and hi-res
 	const char *result;			// how the race ended, for GAME_ENDED
 };
 

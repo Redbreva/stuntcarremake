@@ -2481,6 +2481,7 @@ void GetFrameMenu( FrameMenu *menu )
 	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
 	menu->superLeague = bSuperLeague;
 	menu->joystick = useJoystick;
+	menu->canSwitch = canSwitchRenderer;
 	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
 }
 
