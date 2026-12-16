@@ -26,7 +26,7 @@ struct IRenderer
 	// fraction: how far to draw between the previous game step (0) and the latest (1); below 1
 	// only with smooth drawing
 	virtual void DrawFrame( const GameState &state, double fraction ) = 0;
-	// true: always draw one picture per screen refresh during a race, between the game steps in
+	// true: always draw one picture per screen refresh, between the game steps in
 	// RecentGameSteps(). false: only with --smooth or the I key (the classic renderer)
 	virtual bool WantsSmoothPasses( void ) { return false; }
 	// false: the renderer draws in the window with SDL's GPU API and shows its own pictures
