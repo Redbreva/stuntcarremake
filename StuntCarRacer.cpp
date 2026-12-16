@@ -141,6 +141,7 @@ extern long boostReserve, boostUnit, StandardBoost, SuperBoost;
 extern long INITIALISE_PLAYER;
 extern bool raceFinished, raceWon;
 extern bool bWreckEndsRace, carWrecked;
+extern bool bCrane;
 extern long lapNumber[];
 
 // League / Super League variable
@@ -1523,7 +1524,8 @@ void RenderText( double fTime )
 
 			txtHelper.End();
 
-			if (raceFinished)
+			const long cranePrompt = raceFinished ? 0 : CranePrompt();
+			if (raceFinished || cranePrompt)
 			{
 #ifdef linux
 				static CDXUTTextHelper *pTextHelperLarge = NULL;
@@ -1558,7 +1560,15 @@ void RenderText( double fTime )
 				}
 				diffTime = currentTime - endTime;
 
-				if (gameOver && menuPanels)
+				if (cranePrompt == 2 && menuPanels)
+					;		// a panel says so
+				else if (cranePrompt)
+				{
+					txtHelperLarge.SetInsertionPos( static_cast<int>((236+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*12*textScale) );
+					txtHelperLarge.SetForegroundColor( D3DXCOLOR( 1.0f, 1.0f, 1.0f, 1.0f ) );
+					txtHelperLarge.DrawTextLine( (cranePrompt == 1) ? L"DROP START" : L"PRESS BOOST" );
+				}
+				else if (gameOver && menuPanels)
 					;		// a panel says so
 				else if (gameOver)
 				{
@@ -2417,7 +2427,8 @@ void GameKeyUp( UINT key )
 void GetPanelMenu( PanelMenu *menu )
 {
 	menu->page = !menuPanels ? PanelMenu::NONE : (GameMode == TRACK_MENU) ? PanelMenu::TRACKS :
-				 (GameMode == TRACK_PREVIEW) ? PanelMenu::PREVIEW : (GameMode == GAME_OVER) ? PanelMenu::GAME_ENDED : PanelMenu::NONE;
+				 (GameMode == TRACK_PREVIEW) ? PanelMenu::PREVIEW : (GameMode == GAME_OVER) ? PanelMenu::GAME_ENDED :
+				 (!raceFinished && CranePrompt() == 2) ? PanelMenu::ON_CRANE : PanelMenu::NONE;
 	for (long i = 0; i < NUM_TRACKS; i++)
 		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
 	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
@@ -2700,6 +2711,8 @@ int main(int argc, const char** argv)
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "--wreck"))
 			bWreckEndsRace = true;
+		else if(!strcmp(argv[i], "--crane"))
+			bCrane = true;
 		else if(!strcmp(argv[i], "-f"))
 			fullscreen = 1;
 		else if(!strcmp(argv[i], "--fullscreen"))
@@ -2795,6 +2808,7 @@ int main(int argc, const char** argv)
 		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
 		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
 		printf("\t--wreck\t\t\tToo much damage wrecks the car and loses the race\n");
+		printf("\t--crane\t\t\tA crane puts the car on the track\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");

@@ -28,6 +28,7 @@
 #include "render/camera.h"
 #include "render/gpu/gpu_device.h"
 #include "render/gpu/car_model.h"
+#include "render/gpu/chain_model.h"
 #include "render/gpu/cockpit_model.h"
 #include "render/gpu/model_loader.h"
 #include "render/gpu/scenery.h"
@@ -315,6 +316,12 @@ const float COCKPIT_DAMAGE_FULL = 238.0f;		// COCKPIT_TOP_WIDTH (Car.h): the dam
 const float COCKPIT_FULL_LOCK = 15.0f;			// left_right_value at full lock
 const float COCKPIT_STEERING_TURN = kPi / 6;	// how far the steering wheel turns then (a twelfth of a turn)
 const float COCKPIT_STEERING_EASE = 0.15f;		// seconds: how quickly it follows (smoothly, not snapping)
+// The crane's chains (cm): how long, where they're hooked to the cockpit's front (either side, as in the
+// classic picture) and to the car seen from outside, and how fast they're pulled away when they let go
+const float CHAIN_LENGTH = 1200.0f;
+const glm::vec3 CHAIN_COCKPIT( 43.0f, -20.0f, 138.0f );
+const glm::vec3 CHAIN_FRONT( 36.0f, 2.0f, 126.0f ), CHAIN_REAR( 36.0f, 2.0f, -124.0f );
+const float CHAIN_PULL = 900.0f;
 const float COCKPIT_SPEED_TURN = kPi / 3;		// the game speed's needle: for each time the speed doubles
 const float COCKPIT_SPEED_END = kPi * 0.78f;	// and no further than this
 
@@ -352,6 +359,13 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
 	Mesh carFlame, cockpitFlame;
 	Mesh cockpitSteering, cockpitNeedle;
+	Mesh chain;								// one of the crane's (render/gpu/chain_model.cpp)
+	struct Chains
+	{
+		Uint64 time;						// when the car last hung from them (SDL_GetTicksNS), 0 if they're gone
+		float up;							// how far up they've gone since
+	};
+	Chains playerChains, opponentChains;
 	float steeringTurn;						// the steering wheel's angle (radians), easing towards the steering
 	float needleTurn;						// the same for the needle of the game's speed
 	Uint64 steeringTime;					// when they were last moved (SDL_GetTicksNS)
@@ -404,7 +418,9 @@ struct GpuRenderer : public IRenderer
 		sky = ground = track = scenery = carBody = frontWheel = rearWheel = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
 		carFlame = cockpitFlame = none;
-		cockpitSteering = cockpitNeedle = none;
+		cockpitSteering = cockpitNeedle = chain = none;
+		SDL_zero( playerChains );
+		SDL_zero( opponentChains );
 		steeringTurn = needleTurn = 0.0f;
 		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
@@ -486,7 +502,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle };
+		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle, &chain };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -1643,6 +1659,42 @@ struct GpuRenderer : public IRenderer
 		SDL_EndGPURenderPass( pass );
 	}
 
+	// A car's chains from the crane: on it, or on their way up after letting go of it. Call once a picture.
+	void UpdateChains( Chains &chains, bool racing, bool hanging )
+	{
+		Uint64 now = SDL_GetTicksNS();
+		if (racing && hanging)
+		{
+			chains.time = now;
+			chains.up = 0.0f;
+			if (!chain.buffer)
+			{
+				std::vector<ModelVertex> links;
+				BuildChain( links, CHAIN_LENGTH );
+				chain = UploadVertices( links.data(), static_cast<Uint32>(links.size()), sizeof(ModelVertex) );
+			}
+		}
+		else if (chains.time)
+		{
+			float seconds = static_cast<float>( static_cast<double>(now - chains.time) / 1e9 );
+			chains.up = 0.5f * CHAIN_PULL * seconds * seconds;
+			if (!racing || chains.up > CHAIN_LENGTH)
+				chains.time = 0;
+		}
+	}
+
+	// A chain on the left and one on the right of at, in car's or the cockpit's space
+	void AddChains( Caster *parts, int &count, const Chains &chains, const glm::mat4 &car, const glm::vec3 &at )
+	{
+		if (!chains.time)
+			return;
+		for (int side = -1; side <= 1; side += 2)
+		{
+			Caster c = { &chain, glm::translate( car, glm::vec3( at.x * side, at.y + chains.up, at.z ) ), true };
+			parts[count++] = c;
+		}
+	}
+
 	// The cockpit, from the driver's eye: eye is the eye's place in the world (cockpit_model.h:
 	// +z ahead, +y up, +x right)
 	// Where the cockpit's parts are this picture, for drawing them and for their shadows: the body
@@ -1702,6 +1754,7 @@ struct GpuRenderer : public IRenderer
 			Caster arm = { &cockpitArms, glm::rotate( a, atan2f( lift, reach ), glm::vec3( 0.0f, 0.0f, 1.0f ) ), true };
 			parts[count++] = arm;
 		}
+		AddChains( parts, count, playerChains, eye, CHAIN_COCKPIT );
 		return count;
 	}
 
@@ -1788,6 +1841,11 @@ struct GpuRenderer : public IRenderer
 				AddText( smallFont, static_cast<float>(static_cast<int>(((distance >= 0 ? 69 : 76) + (wide ? 80 : 0)) * textScale)),
 						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 29.0f) * scaleY)), BLACK, "         %+05ld", distance );
 				}
+
+				// The crane drops the car by itself at the start. After that there's a panel.
+				if (state.race.crane_prompt == 1 && !state.race.finished)
+					AddText( largeFont, static_cast<float>(static_cast<int>((236 + (wide ? 80 : 0)) * textScale)),
+							 static_cast<float>(static_cast<int>(H - 25 * 12 * textScale)), WHITE, "DROP START" );
 
 				// The end of the race: won or lost, flashing, for six seconds, then GAME OVER
 				if (state.race.finished)
@@ -1913,7 +1971,7 @@ struct GpuRenderer : public IRenderer
 		glm::vec3 camera = glm::vec3( glm::inverse( poses.view )[3] );
 
 		const glm::mat4 identity( 1.0f );
-		Caster casters[16];
+		Caster casters[24];
 		int casterCount = 0;
 		if (world && track.buffer)
 		{
@@ -1930,6 +1988,15 @@ struct GpuRenderer : public IRenderer
 			AddCarCasters( casters, casterCount, opponentModel, opponentSpin.distance );
 		if (poses.racing)
 			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance );
+		const bool craneWorking = poses.racing && !modelViewer;
+		UpdateChains( opponentChains, craneWorking && showOpponent, state.opponent.on_chains );
+		UpdateChains( playerChains, craneWorking, state.player.on_chains );
+		const int opponentsChains = casterCount;
+		AddChains( casters, casterCount, opponentChains, opponentModel, CHAIN_FRONT );
+		AddChains( casters, casterCount, opponentChains, opponentModel, CHAIN_REAR );
+		const int playersChains = casterCount;
+		AddChains( casters, casterCount, playerChains, playerModel, CHAIN_FRONT );
+		AddChains( casters, casterCount, playerChains, playerModel, CHAIN_REAR );
 
 		// The shadow maps: the near one centred a little ahead of the camera, along the ground
 		glm::vec4 ahead = clipToDirection * glm::vec4( 0.0f, 0.0f, 0.5f, 1.0f );
@@ -1944,7 +2011,7 @@ struct GpuRenderer : public IRenderer
 
 		// The cockpit, in front of the camera, and its own shadow map round the driver
 		glm::mat4 eye = glm::inverse( poses.view ) * glm::scale( identity, glm::vec3( -1.0f, 1.0f, -1.0f ) );
-		Caster cockpitParts[8];
+		Caster cockpitParts[12];
 		int cockpitCount = 0;
 		glm::mat4 sunCockpit = SunMatrix( camera, SHADOW_COCKPIT_HALF, SHADOW_COCKPIT_DEPTH, SHADOW_COCKPIT_SIZE );
 		if (inCockpit)
@@ -2018,9 +2085,13 @@ struct GpuRenderer : public IRenderer
 		}
 		if (showOpponent)
 			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
+		for (int i = opponentsChains; i < playersChains; i++)
+			DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 		if (poses.racing && (state.camera.outside || modelViewer))
 		{
 			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
+			for (int i = playersChains; i < casterCount; i++)
+				DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 			if (state.player.boost_on && !modelViewer)
 			{
 				ModelParams boost = params;

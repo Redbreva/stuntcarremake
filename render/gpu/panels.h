@@ -21,7 +21,7 @@
 
 struct PanelMenu
 {
-	enum Page { NONE, TRACKS, PREVIEW, GAME_ENDED } page;
+	enum Page { NONE, TRACKS, PREVIEW, ON_CRANE, GAME_ENDED } page;
 	char tracks[8][32];			// the names
 	int track;					// the one chosen, 0 to 7, or -1
 	bool superLeague;

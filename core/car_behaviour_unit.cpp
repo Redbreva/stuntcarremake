@@ -24,6 +24,11 @@ long PlayerSteering( void )
 	return left_right_value;
 }
 
+bool PlayerOnChains( void )
+{
+	return on_chains != 0;
+}
+
 // For the hi-res audio: the engine's revs, the car's sideways speed, whether it is on the road,
 // and whether the accelerator is down
 void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accel )
@@ -124,6 +129,14 @@ void HashCarState( ReplayHash *hash )
 	{
 		REPLAY_VAR( hash, carWrecked );
 		REPLAY_VAR( hash, wreck_wheel_height_reduction );
+	}
+	if (bCrane)					// with --crane only, for the same reason
+	{
+		REPLAY_VAR( hash, on_chains );
+		REPLAY_VAR( hash, chains_countdown );
+		REPLAY_VAR( hash, swing_from_left );
+		REPLAY_VAR( hash, swing_magnitude );
+		REPLAY_VAR( hash, chains_y );
 	}
 	REPLAY_VAR( hash, rear_actual_height );
 	REPLAY_VAR( hash, rear_amount_below_road );

@@ -303,6 +303,8 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/model_builder.cpp
                 render/gpu/car_model.cpp
                 render/gpu/cockpit_model.cpp
+                render/gpu/chain_model.cpp
+                render/gpu/chain_model.h
                 render/gpu/model_loader.cpp
                 render/gpu/model_loader.h
                 render/gpu/scenery.cpp

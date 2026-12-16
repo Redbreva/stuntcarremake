@@ -29,6 +29,8 @@ extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
+bool PlayerOnChains( void );
+extern bool bCrane, drop_start_done;	// Car_Behaviour.cpp
 void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
 void OpponentSoundValues( long *speed, long *acceleration );	// core/opponent_behaviour_unit.cpp
 
@@ -44,6 +46,7 @@ const GameState &CurrentGameState( void )
 	state.player.boost_left = boostReserve;
 	state.player.boost_full = bSuperLeague ? SuperBoost : StandardBoost;		// as StuntCarRacer.cpp sets it at the start
 	state.player.boost_on = boost_activated;
+	state.player.on_chains = PlayerOnChains();
 	state.player.steering = PlayerSteering();
 	state.player.left_wheel_angle = leftwheel_angle;
 	state.player.right_wheel_angle = rightwheel_angle;
@@ -64,6 +67,7 @@ const GameState &CurrentGameState( void )
 	long acceleration;
 	OpponentSoundValues( &state.opponent.speed, &acceleration );
 	state.opponent.accelerating = acceleration > 0;
+	state.opponent.on_chains = bCrane && !drop_start_done;
 
 	state.race.mode = static_cast<int>(GameMode);
 	state.race.track = TrackID;
@@ -71,6 +75,7 @@ const GameState &CurrentGameState( void )
 	state.race.finished = raceFinished;
 	state.race.won = raceWon;
 	state.race.wrecked = carWrecked;
+	state.race.crane_prompt = CranePrompt();
 	state.race.paused = bPaused;
 	state.race.track_draw_mode = bTrackDrawMode;
 	state.race.start_piece = StartLinePiece;
