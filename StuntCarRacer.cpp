@@ -1561,7 +1561,9 @@ void RenderText( double fTime )
 				}
 				diffTime = currentTime - endTime;
 
-				if (gameOver)
+				if (gameOver && FrameOn())
+					;		// it has its own panel (GetFrameMenu)
+				else if (gameOver)
 				{
 #ifdef 	linux
 					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*13*textScale) );
@@ -2472,12 +2474,14 @@ bool FrameControlsShown( void )
 
 void GetFrameMenu( FrameMenu *menu )
 {
-	menu->page = (GameMode == TRACK_MENU) ? FrameMenu::TRACKS : (GameMode == TRACK_PREVIEW) ? FrameMenu::PREVIEW : FrameMenu::NONE;
+	menu->page = (GameMode == TRACK_MENU) ? FrameMenu::TRACKS : (GameMode == TRACK_PREVIEW) ? FrameMenu::PREVIEW :
+				 (GameMode == GAME_OVER) ? FrameMenu::GAME_ENDED : FrameMenu::NONE;
 	for (long i = 0; i < NUM_TRACKS; i++)
 		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
 	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
 	menu->superLeague = bSuperLeague;
 	menu->joystick = useJoystick;
+	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
 }
 
 static FrameKey MakeFrameKey( const char *title, const char *status, FrameKeyState state )

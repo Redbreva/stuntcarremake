@@ -162,7 +162,7 @@ Buttons are named Xbox style, with the PlayStation names in brackets.
 - A (Cross) for boost
 - Y (Triangle) to turn the car round, as R does (SDL2 builds)
 - In the menus (SDL2 builds): D-pad to choose a track, A (Cross) to select and
-  start, Start (Options) to pause and resume, Back (Share or Create) for the
+  start, and to leave a finished race, Start (Options) to pause and resume, Back (Share or Create) for the
   track menu
 
 On Pandora:

@@ -467,6 +467,16 @@ void DrawPreview( SDL_Surface *to, const FrameMenu &menu )
 	DrawHint( to, "F6", "", "All the controls", right, right + 106, row + 78 );
 }
 
+void DrawGameOver( SDL_Surface *to, const FrameMenu &menu )
+{
+	float s = layout.scale, w = 400, h = 152, x = (FRAME_WIDTH - w) / 2, y = 190;
+	DrawPanel( to, x, y, w, h );
+	Text( to, "GAME OVER", (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
+	Text( to, menu.result, (x + 22) * s, (y + 70) * s, 17 * s, 0, 0x50D0F0 );
+	Fill( to, (x + 22) * s, (y + 84) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
+	DrawHint( to, "F11", menu.joystick ? PadName( PAD_BOOST ) : "M", "Back to the tracks", x + 22, x + 130, y + 115 );
+}
+
 // The GPU's copy of a picture in memory, in a texture of the panel's own
 void Upload( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, Panel *panel, const SDL_Surface *from )
 {
@@ -775,14 +785,16 @@ void FrameFinish( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextu
 	GetFrameMenu( &menu );
 	if (!controls && menu.page != FrameMenu::NONE)
 	{
-		char now[60];
-		SDL_snprintf( now, sizeof(now), "%d %d %d %d %d", menu.page, menu.track, menu.superLeague, menu.joystick, GamepadButtons() );
+		char now[80];
+		SDL_snprintf( now, sizeof(now), "%d %d %d %d %d %s", menu.page, menu.track, menu.superLeague, menu.joystick, GamepadButtons(), menu.result );
 		if ((surface = Redraw( &panels, layout.picture, now )))
 		{
 			if (menu.page == FrameMenu::TRACKS)
 				DrawTracks( surface, menu );
-			else
+			else if (menu.page == FrameMenu::PREVIEW)
 				DrawPreview( surface, menu );
+			else
+				DrawGameOver( surface, menu );
 			Upload( device, cmd, &panels, surface );
 			SDL_DestroySurface( surface );
 		}
