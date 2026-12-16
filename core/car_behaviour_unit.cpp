@@ -120,6 +120,11 @@ void HashCarState( ReplayHash *hash )
 	REPLAY_VAR( hash, player_z_speed );
 	REPLAY_VAR( hash, raceFinished );
 	REPLAY_VAR( hash, raceWon );
+	if (bWreckEndsRace)			// with --wreck only: the older recordings' checksums don't have them
+	{
+		REPLAY_VAR( hash, carWrecked );
+		REPLAY_VAR( hash, wreck_wheel_height_reduction );
+	}
 	REPLAY_VAR( hash, rear_actual_height );
 	REPLAY_VAR( hash, rear_amount_below_road );
 	REPLAY_VAR( hash, rear_damage );

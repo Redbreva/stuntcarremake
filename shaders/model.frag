@@ -218,11 +218,11 @@ void main()
 			base = mix(base, vec3(0.02), crack);
 			height -= crack * 0.3;
 		}
-		for (int i = 0; i < 12; i++)
+		for (int i = 0; i < 10; i++)
 		{
 			if (float(i) >= state.y)
 				break;
-			float centre = (47.0 + 24.0 * float(i) + 6.0 - 41.0) / 238.0;		// as the classic holes (Car.h)
+			float centre = (47.0 + 24.0 * float(9 - i) + 6.0 - 41.0) / 238.0;		// as the classic holes (Car.cpp)
 			vec2 q = vec2((along - centre) * inExtra.w * 10.0, around * 14.0);
 			float angle = atan(q.y, q.x);
 			float r = length(q) * (1.0 + 0.25 * (Noise(vec3(angle * 2.5, float(i) * 7.0, 0.0)) - 0.5));
