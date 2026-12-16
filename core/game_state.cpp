@@ -81,7 +81,7 @@ const GameState &CurrentGameState( void )
 }
 
 // Larger changes than these in one step are not driving: the same limits as render/smooth.cpp
-#define CUT_DISTANCE	(732.0)				// drawing units
+#define CUT_DISTANCE	(1100.0)				// drawing units
 #define CUT_ANGLE		(D3DX_PI / 3.0)
 
 static GameSteps steps;

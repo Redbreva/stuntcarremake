@@ -30,6 +30,8 @@ struct CockpitModel
 	std::vector<ModelVertex> steering;		// the steering wheel (not its column), about its hub; empty if it doesn't turn
 	glm::vec3 steeringCentre;				// its hub
 	glm::vec3 steeringAxis;					// along the column, towards the driver: it turns about this
+	std::vector<ModelVertex> needle;		// the needle of the dial for the game's speed, pointing at normal; may be empty
+	glm::vec3 needleCentre, needleAxis;		// the dial's middle, and towards the driver: it turns about this
 	glm::vec2 display[2];					// the dashboard display's corners: the instruments texture's 0,0 and 1,1
 };
 

@@ -125,6 +125,8 @@ void HashCarState( ReplayHash *hash )
 		REPLAY_VAR( hash, carWrecked );
 		REPLAY_VAR( hash, wreck_wheel_height_reduction );
 	}
+	if (bFastFalls)
+		REPLAY_VAR( hash, fall_rate );
 	REPLAY_VAR( hash, rear_actual_height );
 	REPLAY_VAR( hash, rear_amount_below_road );
 	REPLAY_VAR( hash, rear_damage );

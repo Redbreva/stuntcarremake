@@ -10,6 +10,7 @@
 //   scr-replay 1
 //   seed 1733961600
 //   rules wreck                  only if --wreck was on
+//   rules falls                  only if cars fell faster (bFastFalls)
 //   120 down 1073741906 0 0      tick, key down, SDL key code, modifier keys, repeat
 //   131 up 1073741906 0 0
 //   300 pad 5                    gamepad driving input from this tick on
@@ -30,7 +31,8 @@
 #include "core/GameState.h"
 
 extern GameModeType GameMode;
-extern bool bWreckEndsRace;
+extern bool bWreckEndsRace, bFastFalls;
+static bool fallsRule = false;
 static bool wreckRule = false;			// in the recording being played
 
 ReplayModeType ReplayMode = REPLAY_OFF;
@@ -134,6 +136,8 @@ bool ReplayPlay( const char *file )
 			continue;
 		if (!strncmp( line, "rules wreck", 11 ))
 			wreckRule = true;
+		if (!strncmp( line, "rules falls", 11 ))
+			fallsRule = true;
 		if (sscanf( line, "%ld %19s %ld %ld %ld", &e.tick, word, &e.code, &e.mod, &e.repeat ) < 2)
 			continue;
 		e.type = word[0];
@@ -308,8 +312,13 @@ void ReplayStartTick( void )
 {
 	if (tick == 0 && ReplayMode == REPLAY_RECORD && bWreckEndsRace)
 		fprintf( recording, "rules wreck\n" );
+	if (tick == 0 && ReplayMode == REPLAY_RECORD && bFastFalls)
+		fprintf( recording, "rules falls\n" );
 	if (tick == 0 && ReplayMode == REPLAY_PLAY)
+	{
 		bWreckEndsRace = wreckRule;		// the recording's rules, not the command line's
+		bFastFalls = fallsRule;
+	}
 
 	if (ReplayMode == REPLAY_OFF)
 		return;

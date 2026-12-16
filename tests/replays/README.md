@@ -25,6 +25,9 @@ and must be put back before the ramp, then beyond the jump when it fails again.
 the line `rules wreck` in the recording (`--wreck`): the car is wrecked by its damage and loses the race. In the second the
 damage has to last through the car being put back on the track.
 
+`falls-super-5-ski-jump-18000` is the same keys as that race with the line `rules falls` (`mac-edition` only): the car falls
+faster from high up. Its first fall is from 136 m.
+
 ## Running them
 
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac

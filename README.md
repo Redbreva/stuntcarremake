@@ -122,7 +122,8 @@ On Windows, macOS, Linux and the web:
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
 - Cmd+Return switches full screen on and off (macOS)
 - F4 changes the scenery on the horizon (classic picture only)
-- F9 and F10 make the game faster and slower, until you quit
+- F9 and F10 make the game faster and slower, until you quit. In the hi-res cockpit
+  the dial to the right of the display shows it: straight up is the normal speed
 - F12 changes between the classic and the hi-res picture (SDL 3 builds, see
   "Hi-res version")
 
@@ -153,6 +154,12 @@ Damage shows as a crack and holes along the top of the cockpit. It counts,
 as on the Amiga: it lasts for the whole race, also when the car is put back on
 the track, and if the crack reaches the other side the car is wrecked and the
 race is lost. With `--classic-rules` it's only for show, as in the original remake.
+
+Off the high parts of a track the car falls faster than on the Amiga, whose gravity is
+about the real one: some tracks are over 200 metres high, so that takes 7 seconds. From 10
+metres down nothing changes, from 45 it falls as if gravity was twice as strong, and from
+224 three times. It hits the ground no harder than before, and jumps aren't affected.
+`--classic-rules` turns this off too.
 
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
