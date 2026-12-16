@@ -70,6 +70,8 @@ void ReplayStartTick( void );
 bool ReplayKeepEvent( const SDL_Event &event );
 // The gamepad's driving input for this tick: recorded, or taken from the recording
 unsigned long ReplayGamepad( unsigned long live );
+// The gamepad did this in a menu: records it
+void ReplayMenu( int action );
 #endif
 
 #endif	/* _REPLAY */
