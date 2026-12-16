@@ -2864,9 +2864,12 @@ int main(int argc, const char** argv)
 	bool frame = true;
 #endif
 
+	bWreckEndsRace = true;		// in this edition, unless --classic-rules
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "--wreck"))
 			bWreckEndsRace = true;
+		else if(!strcmp(argv[i], "--classic-rules"))
+			bWreckEndsRace = false;
 		else if(!strcmp(argv[i], "-f"))
 			fullscreen = 1;
 		else if(!strcmp(argv[i], "--fullscreen"))
@@ -2966,7 +2969,7 @@ int main(int argc, const char** argv)
 		printf("\t--checksums <file>\tWrite a checksum of the game state for each tick\n");
 		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
 		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
-		printf("\t--wreck\t\t\tToo much damage wrecks the car and loses the race\n");
+		printf("\t--classic-rules\t\tDamage never wrecks the car (it does as normal, or with --wreck)\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");
