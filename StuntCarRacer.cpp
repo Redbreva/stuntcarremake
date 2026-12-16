@@ -1355,7 +1355,8 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	#if defined(PANDORA) || defined(PYRA)
 	txtHelper.DrawTextLine( L"  DPad = Steer, (X) = Accelerate, (B) = Brake, (R) = Nitro" );
 	#else
-	txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
+	txtHelper.DrawTextLine( L"  Arrow left = Steer left, Arrow right = Steer right" );
+	txtHelper.DrawTextLine( L"  Arrow up = Accelerate, Arrow down = Brake, Space = Boost" );
 	#endif
 	txtHelper.DrawTextLine( L"  R = Point car in opposite direction, P = Pause, O = Unpause" );
 	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Quit" );
