@@ -92,8 +92,8 @@ def main():
         print(f"  {name}: translation={t}, scr_radius={r}, bottom_y={bottom_y:.4f} m")
 
     print("Checking wheels:")
-    check_wheel("wheel_front", [0.60, -0.165, 1.28], 0.24)
-    check_wheel("wheel_rear", [0.59, -0.115, -1.28], 0.29)
+    check_wheel("wheel_front", [0.56, -0.165, 1.28], 0.24)
+    check_wheel("wheel_rear", [0.59, -0.055, -1.28], 0.35)
 
     print("Checking flame empties:")
     for i in range(1, 9):

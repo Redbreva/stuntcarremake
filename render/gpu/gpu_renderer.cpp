@@ -968,7 +968,8 @@ struct GpuRenderer : public IRenderer
 		{
 			float moved = glm::dot( at - spin.last, forward );
 			if (fabsf( moved ) < 400.0f)		// not when it's put back on the track
-				spin.distance = fmodf( spin.distance + moved, 2 * kPi * 24.0f * 29.0f );
+				// starting again after a whole number of turns of both sizes of wheel (whole cm), so they don't jump
+				spin.distance = fmodf( spin.distance + moved, 2 * kPi * roundf( carModel.wheelRadius[0] ) * roundf( carModel.wheelRadius[2] ) );
 		}
 		spin.known = true;
 		spin.last = at;

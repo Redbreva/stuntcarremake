@@ -5,6 +5,7 @@ import os
 import bpy
 import bmesh
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 
 # Models/src holds this script and the .blend; the game's .glb goes in Models, the renders in Models/previews
@@ -13,6 +14,71 @@ MODELS_DIR = os.path.dirname(OUT_DIR)
 PREVIEW_DIR = os.path.join(MODELS_DIR, "previews")
 BLEND_PATH = os.path.join(OUT_DIR, "car.blend")
 GLB_PATH = os.path.join(MODELS_DIR, "car.glb")
+
+# The rear end, in game units (cm). The axle, brakes, differential and spoiler all follow the wheel.
+GROUND = -40.5          # where the tyres stand; the game relies on it
+HIGH_RAKE = 2.4         # degrees the whole body leans nose down, about the front axle, which lifts its tail
+REAR = {
+    "radius": 35.0,     # of the tyre
+    "width": 40.0,
+    "gap": 12.0,        # from the top of the tyre to the spoiler
+    "lead": -112.0,     # the spoiler's leading edge, along the car (further back is more negative)
+    "chord": 34.0,      # the spoiler, front to back
+    "span": 81.0,       # half its width
+    "tilt": 0.22,       # how far its trailing edge is raised (radians)
+    "plate_up": 5.5,    # its end plates: how far above the wing's plane (through both its edges),
+    "plate_down": 5.0,  # how far below it,
+    "plate_corner": 3.5,    # and how round their corners are
+    "strut": 3.4,       # the thickness of its supports, seen from the back
+    "strut_fillet": 4.0,    # how far they flare out where they meet the wing and the tail
+}
+
+
+FRONT = {
+    "radius": 24.0,
+    "width": 24.0,
+    "inside": 44.0,     # from the middle of the car to the tyre's inside face, which stays put
+}
+
+
+# The mouth of the nose cone, after the 1967 Lotus 49: the outside of its lip
+NOSE = {
+    "front": 174.0,     # where the lip starts, along the car
+    "half_width": 17.5,
+    "bottom": -26.0,
+    "top": -12.0,
+    "lip": 1.5,         # the radius the edge is rolled to
+    "grille": 4.5,      # how far back the grille is
+    "spacing": 1.7,     # between its wires
+    "wire": 0.22,       # their radius
+    "oval": 2.6,        # 2 is an ellipse, more is squarer
+    "rake": 10.0,       # degrees the face leans forward, the body's own lean included: its top edge is in front of its bottom one
+    "band": 7.5,        # the width of the white band round the mouth,
+    "stripe": 4.0,      # half the width of the white stripe from it along the red top,
+    "deck": 119.0,      # where the stripe opens out into the white deck,
+    "deck_back": -41.0, # where the deck closes in again to a stripe, behind the cockpit,
+    "tail": -152.0,     # the tail, which has a band round it too,
+    "sweep": 9.0,       # and the radius of the curves where they meet
+}
+
+
+# The cockpit's opening, and the dashboard in front of it
+COCKPIT = {
+    "half_width": 26.5,
+    "back": -30.0,
+    "front": 35.0,
+    "corner": 10.0,
+    "floor": -2.0,
+    "bar": 36.0,        # the height of the cage's cross bar, with the dashboard under it
+}
+
+
+def front_hub(side=1):
+    return (side * (FRONT["inside"] + FRONT["width"] * 0.5), GROUND + FRONT["radius"], 128.0)
+
+
+def rear_axle_y():
+    return GROUND + REAR["radius"]
 
 # Game coordinate (cm) -> Blender (m): X_bl = X_g/100, Y_bl = -Z_g/100, Z_bl = Y_g/100
 def g2b(xg, yg, zg):
@@ -469,9 +535,242 @@ def build_wheel(name, radius, width, location, mats):
     return wheel_obj
 
 
+def cut_along(bm, outside):
+    """Cuts the faces where outside(point) goes through 0, so that a shape's edge follows its line."""
+    value = {v: outside(v.co) for v in bm.verts}
+    edge = {v for v, d in value.items() if abs(d) < 1e-3}
+    for e in list(bm.edges):
+        a, b = e.verts
+        if a in edge or b in edge or value[a] * value[b] > 0.0:
+            continue
+        low, high = 0.0, 1.0                    # find where the edge crosses the line
+        pa, pb = a.co.copy(), b.co.copy()
+        for _ in range(24):
+            mid = (low + high) * 0.5
+            if outside(pa.lerp(pb, mid)) * value[a] > 0.0:
+                low = mid
+            else:
+                high = mid
+        _, v = bmesh.utils.edge_split(e, a, low)
+        v.co = pa.lerp(pb, low)
+        value[v] = 0.0
+        edge.add(v)
+    for f in list(bm.faces):
+        on = [v for v in f.verts if v in edge]
+        if len(on) == 2 and bm.edges.get(on) is None:
+            bmesh.utils.face_split(f, on[0], on[1])
+
+
+def joined(a, b, r):
+    """Two shapes as one, with inside corners rounded to the radius r. Less than 0 is inside."""
+    return max(r, min(a, b)) - math.hypot(max(r - a, 0.0), max(r - b, 0.0))
+
+
+def opening_outline():
+    """The cockpit's opening from above, as (x, z) points, starting in the middle of its back edge."""
+    hw, front, back, c = COCKPIT["half_width"], COCKPIT["front"], COCKPIT["back"], COCKPIT["corner"]
+    points = [(0.0, back)]
+    for cx, cz, first in ((hw - c, back + c, -90.0), (hw - c, front - c, 0.0), (-hw + c, front - c, 90.0), (-hw + c, back + c, 180.0)):
+        for k in range(9):
+            a = math.radians(first + 90.0 * k / 8)
+            points.append((cx + c * math.cos(a), cz + c * math.sin(a)))
+    return points
+
+
+def cut_opening(bm, m_dark):
+    """Cuts the cockpit's opening in the tub's top, and gives it walls and a floor."""
+    hw, front, back, c = COCKPIT["half_width"], COCKPIT["front"], COCKPIT["back"], COCKPIT["corner"]
+
+    def outside(co):
+        if co.z < 0.05:
+            return 100.0                        # the underside stays whole
+        qx = abs(co.x * 100.0) - hw + c
+        qz = abs(-co.y * 100.0 - (front + back) * 0.5) - (front - back) * 0.5 + c
+        return math.hypot(max(qx, 0.0), max(qz, 0.0)) + min(max(qx, qz), 0.0) - c
+
+    cut_along(bm, outside)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if outside(f.calc_center_median()) < 0.0], context="FACES")
+    rim = [e for e in bm.edges if len(e.link_faces) == 1 and all(v.co.z > 0.05 and abs(outside(v.co)) < 0.05 for v in e.verts)]
+    walls = bmesh.ops.extrude_edge_only(bm, edges=rim)["geom"]
+    for v in walls:
+        if isinstance(v, bmesh.types.BMVert):
+            v.co.z = COCKPIT["floor"] / 100.0
+    floor = bmesh.ops.contextual_create(bm, geom=[e for e in walls if isinstance(e, bmesh.types.BMEdge)])["faces"]
+    for f in [f for f in walls if isinstance(f, bmesh.types.BMFace)] + floor:
+        f.material_index = m_dark
+
+
+def paint_body(bm, m_body, m_deck):
+    """Paints the nose red, with a white band round the mouth and a white stripe from it along the top, which
+    opens out into the white deck; and the same behind the cockpit, back to a band round the tail. The faces
+    are cut along the edges, so that the curves are clean."""
+    lean = math.tan(math.radians(NOSE["rake"] - HIGH_RAKE))
+    middle = (NOSE["top"] + NOSE["bottom"]) * 0.5
+    r = NOSE["sweep"]
+
+    def band(co):
+        front = NOSE["front"] + (co.z * 100.0 - middle) * lean + co.y * 100.0
+        return min(front, -co.y * 100.0 - NOSE["tail"]) - NOSE["band"]
+
+    def outside(co):
+        """How far a point is outside the white, in cm: less than 0 inside it."""
+        stripe = abs(co.x) * 100.0 - NOSE["stripe"] + max(middle - co.z * 100.0, 0.0) * 10.0     # only along the top
+        z = -co.y * 100.0
+        return joined(joined(band(co), stripe, r), max(z - NOSE["deck"], NOSE["deck_back"] - z), r)
+
+    cut_along(bm, outside)
+    for f in bm.faces:
+        at = f.calc_center_median()
+        white = outside(at) < 0.0 if f.material_index == m_deck else band(at) < 0.0
+        f.material_index = m_deck if white else m_body
+
+
+def build_dashboard(whole, mats):
+    """The dashboard under the cage's cross bar, as in the game's cockpit: a screen with two dials on each
+    side, and in front of it a painted cowl that comes down onto the body. whole: the tub's BVHTree."""
+    parts = []
+    z0, z1, top = 41.0, 59.0, COCKPIT["bar"] - 2.0
+    across, along = 28, 10
+
+    def cowl(i, j):
+        u = math.sin((i / across - 0.5) * math.pi)      # closer together at the sides, where it's steep
+        k = j / along
+        z = z0 + (z1 - z0) * k
+        x = u * (28.5 - 7.0 * k)
+        low = on_top(whole, x, z, 0.4)[1]
+        rise = 0.5 * (1.0 + math.cos(math.pi * k))
+        return x, low + (top - low) * rise * (1.0 - abs(u) ** 6), z
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    grid = [[bm.verts.new(g2b(*cowl(i, j))) for i in range(across + 1)] for j in range(along + 1)]
+    for j in range(along):
+        for i in range(across):
+            f = bm.faces.new((grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]))
+            for loop in f.loops:
+                loop[uv_layer].uv = (loop.vert.co.x / 0.14, loop.vert.co.y / 0.14)
+    obj = create_mesh_object("DashCowl", bm, mats["paint_body"], smooth=True)
+    if sum(p.normal.z for p in obj.data.polygons) < 0.0:
+        obj.data.flip_normals()
+    parts.append(obj)
+
+    # The panel: from the cowl's edge down and back towards the driver, into the opening
+    bottom, z_bottom = 13.0, 35.5
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    edge = [cowl(i, 0) for i in range(across + 1)]
+    high = [bm.verts.new(g2b(*p)) for p in edge]
+    lean = (z0 - z_bottom) / (top - bottom)
+    low = [bm.verts.new(g2b(x * 0.9, bottom, z_bottom)) for x, y, z in edge]
+    for i in range(across):
+        f = bm.faces.new((high[i], low[i], low[i + 1], high[i + 1]))
+        for loop in f.loops:
+            loop[uv_layer].uv = (loop.vert.co.x / 0.14, loop.vert.co.z / 0.14)
+    obj = create_mesh_object("DashPanel", bm, mats["carbon_aero"], smooth=False)
+    if sum(p.normal.y for p in obj.data.polygons) < 0.0:
+        obj.data.flip_normals()                         # it faces the driver
+    parts.append(obj)
+
+    tilt = math.atan(lean)
+    facing = Vector((0.0, math.cos(tilt), math.sin(tilt)))
+
+    def on_panel(x, down, out=0.0):
+        """A point on the panel, down from its top edge (cm), standing out from it."""
+        y = top - down * math.cos(tilt)
+        z = z0 - down * math.sin(tilt)
+        return g2b(x, y, z) + facing * (out / 100.0)
+
+    parts.append(create_rounded_box("DashScreenFrame", on_panel(0, 6.3, 0.2), (0.142, 0.005, 0.041), 0.003, mats["chrome"], segments=1, rot_euler=(-tilt, 0.0, 0.0)))
+    parts.append(create_rounded_box("DashScreen", on_panel(0, 6.3, 0.5), (0.135, 0.005, 0.034), 0.002, mats["visor_dark"], segments=1, rot_euler=(-tilt, 0.0, 0.0)))
+    ring = [(0.024, 0.0), (0.024, 0.007), (0.020, 0.009), (0.019, 0.006)]
+    for s in (-1, 1):
+        for k, x in enumerate((17.2, 22.4)):
+            at = on_panel(s * x, 6.6)
+            parts.append(create_lathe_axis(f"DashDial_{s}_{k}", ring, at, facing, 20, mats["chrome"]))
+            parts.append(create_lathe_axis(f"DashDialFace_{s}_{k}", [(0.0, 0.005), (0.020, 0.005)], at, facing, 20, mats["visor_dark"]))
+            parts.append(create_swept_tube(f"DashNeedle_{s}_{k}", [at + facing * 0.0065, on_panel(s * x + 0.8, 5.4, 0.65)], 0.0012, 0.0012, 5, mats["glow"]))
+        for k in range(3):
+            at = on_panel(s * (17.0 + k * 2.7), 11.2)
+            parts.append(create_swept_tube(f"DashSwitch_{s}_{k}", [at, at + facing * 0.014], 0.0035, 0.0045, 8, mats["chrome"], cap_end=True))
+    return parts
+
+
+def build_grille(mats):
+    """A wire mesh across the nose's mouth, a little way in, each wire ending in the duct's wall."""
+    parts = []
+    inset = NOSE["lip"] * 2.0 + 0.2
+    hy = (NOSE["top"] - NOSE["bottom"]) * 0.5
+    cy = (NOSE["top"] + NOSE["bottom"]) * 0.5
+    hw, hy = NOSE["half_width"] - inset, hy - inset
+    z = NOSE["front"] - NOSE["grille"]
+    lean = math.tan(math.radians(NOSE["rake"] - HIGH_RAKE))
+
+    def reach(at, half_across, half_along):
+        """How far a wire goes to each side of the middle, in the mouth's oval."""
+        return half_along * (1.0 - abs(at / half_across) ** NOSE["oval"]) ** (1.0 / NOSE["oval"])
+
+    def wires(half_across):
+        n = int((half_across - 0.6) / NOSE["spacing"])
+        return [k * NOSE["spacing"] for k in range(-n, n + 1)]
+
+    wire = NOSE["wire"] / 100.0
+    for k, x in enumerate(wires(hw)):
+        y = reach(x, hw, hy) + 0.3
+        parts.append(create_swept_tube(f"GrilleUp_{k}", [g2b(x, cy - y, z - y * lean), g2b(x, cy + y, z + y * lean)], wire, wire, 6, mats["brushed_alloy"]))
+    for k, y in enumerate(wires(hy)):
+        x = reach(y, hy, hw) + 0.3
+        ahead = z + y * lean + NOSE["wire"] * 1.5
+        parts.append(create_swept_tube(f"GrilleAcross_{k}", [g2b(-x, cy + y, ahead), g2b(x, cy + y, ahead)], wire, wire, 6, mats["brushed_alloy"]))
+    return parts
+
+
+def tub_surface():
+    """The finished tub, for finding where its surface is (build_tub comes first)."""
+    tub = bpy.data.objects["Tub"]
+    return BVHTree.FromPolygons([tub.matrix_world @ v.co for v in tub.data.vertices], [p.vertices[:] for p in tub.data.polygons])
+
+
+def lean_matrix():
+    """The body's lean, in Blender's space: everything but the wheels, the suspension and the wing has it."""
+    at = g2b(*front_hub())
+    at.x = 0.0
+    return Matrix.Translation(at) @ Matrix.Rotation(math.radians(HIGH_RAKE), 4, "X") @ Matrix.Translation(-at)
+
+
+def leaned(xg, yg, zg):
+    """Where a point of the body (in game units) is once the body leans."""
+    v = lean_matrix() @ g2b(xg, yg, zg)
+    return v.x * 100.0, v.z * 100.0, -v.y * 100.0
+
+
+def lean(objects):
+    """Gives parts of the body its lean: meshes in their vertices, the flames' empties in their place."""
+    m = lean_matrix()
+    for o in objects:
+        if o.type == "MESH":
+            o.data.transform(o.matrix_basis.inverted() @ m @ o.matrix_basis)
+            o.data.update()
+        else:
+            o.location = m @ o.location
+            o.rotation_quaternion = m.to_quaternion() @ o.rotation_quaternion
+    return objects
+
+
+def on_side(tub, s, yg, zg, depth=1.5):
+    """A point in game units on the tub's side (s: 1 right, -1 left), depth inside its surface."""
+    hit = tub.ray_cast(g2b(s * 90.0, yg, zg), Vector((-s, 0.0, 0.0)))[0]
+    return s * (abs(hit.x) * 100.0 - depth), yg, zg
+
+
+def on_top(tub, xg, zg, depth=1.5):
+    hit = tub.ray_cast(g2b(xg, 60.0, zg), Vector((0.0, 0.0, -1.0)))[0]
+    return xg, hit.z * 100.0 - depth, zg
+
+
 def build_tub(mats):
-    """Lofted stunt-car tub (two-tone red body + white top deck) with nose grill & cockpit opening."""
-    # Exact sections from car_model.cpp (cm)
+    """Lofted stunt-car tub (two-tone red body + white top deck) with an open nose, its grille & the cockpit opening."""
+    # Where along the car, half the width, bottom, top, how oval it is (0: a rounded box), and how much of the
+    # nose's rake it has
     sections = [
         (-152.0, 20.0, -24.0, -2.0),
         (-128.0, 27.0, -27.0, 6.0),
@@ -480,37 +779,53 @@ def build_tub(mats):
         (20.0, 33.0, -30.0, 23.0),
         (58.0, 30.0, -30.0, 18.0),
         (100.0, 25.0, -29.0, 10.0),
-        (145.0, 17.0, -26.0, 0.0),
-        (170.0, 8.0, -21.0, -9.0),
+        (145.0, 19.0, -27.8, -2.5, 0.45),
+        (162.0, 17.0, -27.0, -8.6, 0.85, 0.5),
+        (NOSE["front"], NOSE["half_width"], NOSE["bottom"], NOSE["top"], 1.0, 1.0),
     ]
 
-    corner = 5
-    ring_len = 4 * (corner + 1)
+    # Round each ring: which corner, the angle there, how far along the flat after it (top and bottom
+    # only), and the angle of the same point of the oval
+    corner, top_flat, bottom_flat = 9, 9, 4
+    around = []
+    for c, first, last in ((0, 5.0, 65.0), (1, 115.0, 175.0), (2, 185.0, 245.0), (3, 295.0, 355.0)):
+        for s in range(corner + 1):
+            around.append((c, (c + s / corner) * 90.0, 0.0, first + (last - first) * s / corner))
+        flat = {0: top_flat, 2: bottom_flat}.get(c, 0)
+        for s in range(1, flat + 1):
+            along = s / (flat + 1)
+            around.append((c, (c + 1) * 90.0, along, last + 50.0 * along))
+    ring_len = len(around)
 
-    def make_ring(zg, hw, bot, top):
+    def make_ring(zg, hw, bot, top, oval=0.0, rake=0.0, inset=0.0):
+        lean = rake * math.tan(math.radians(NOSE["rake"] - HIGH_RAKE))
         hy = (top - bot) * 0.5
         cy = (top + bot) * 0.5
-        rad = min(min(hw, hy) * 0.9, 11.0)
+        rad = min(min(hw, hy) * 0.9, 11.0) - inset
+        hw, hy = hw - inset, hy - inset
         cx = [hw - rad, -(hw - rad), -(hw - rad), hw - rad]
         cy_arr = [hy - rad, hy - rad, -(hy - rad), -(hy - rad)]
         ring = []
-        for c in range(4):
-            for s in range(corner + 1):
-                a = (c + s / corner) * (math.pi * 0.5)
-                xg = cx[c] + rad * math.cos(a)
-                yg = cy + cy_arr[c] + rad * math.sin(a)
-                ring.append(g2b(xg, yg, zg))
+        power = 2.0 / NOSE["oval"]
+        for c, angle, along, oval_angle in around:
+            a, b = math.radians(angle), math.radians(oval_angle)
+            xg = cx[c] + rad * math.cos(a) + along * (cx[(c + 1) % 4] - cx[c])
+            yg = cy_arr[c] + rad * math.sin(a)
+            xo = hw * math.copysign(abs(math.cos(b)) ** power, math.cos(b))
+            yo = hy * math.copysign(abs(math.sin(b)) ** power, math.sin(b))
+            y = yg + (yo - yg) * oval
+            ring.append(g2b(xg + (xo - xg) * oval, cy + y, zg + y * lean))
         return ring
 
     raw_rings = [make_ring(*sec) for sec in sections]
     # Catmull-Rom smooth along the length
-    steps = 5
+    steps = 8
     smoothed_lines = [catmull_rom([r[k] for r in raw_rings], steps) for k in range(ring_len)]
     n_along = len(smoothed_lines[0])
 
-    # Deck spans indices 2 .. 2*(corner+1)-1 (= 2..11 inclusive, 10 points)
-    deck_start = 2
-    deck_count = 2 * (corner + 1) - 3
+    # The white deck: the top, down to 40 degrees round the corners, the same on both sides
+    deck_start = 4
+    deck_end = 2 * (corner + 1) + top_flat - 1 - deck_start
 
     bm = bmesh.new()
     uv_layer = bm.loops.layers.uv.verify()
@@ -523,7 +838,6 @@ def build_tub(mats):
     uv_layer = bm.loops.layers.uv.verify()
     grid = [[bm.verts.new(smoothed_lines[k][j]) for k in range(ring_len)] for j in range(n_along)]
 
-    deck_end = deck_start + deck_count - 1
     for j in range(n_along - 1):
         v0 = j / (n_along - 1)
         v1 = (j + 1) / (n_along - 1)
@@ -539,11 +853,32 @@ def build_tub(mats):
             f.loops[2][uv_layer].uv = (u1, v1)
             f.loops[3][uv_layer].uv = (u1, v0)
 
-    # Cap front & rear ends
-    for end_ring, rev in ((grid[0], True), (grid[-1], False)):
+    m_duct = ensure_material_slot(tub_obj, mats["plain_soot"])
+    paint_body(bm, m_body, m_deck)
+    whole = BVHTree.FromBMesh(bm)               # before the opening is cut
+    cut_opening(bm, m_duct)
+
+    # The nose's mouth: its edge rolled inwards, then a dark duct going back, closed at its end
+    mouth = (NOSE["half_width"], NOSE["bottom"], NOSE["top"], 1.0, 1.0)
+    lip = NOSE["lip"]
+    inner = [(NOSE["front"] + lip * math.sin(a), lip * (1.0 - math.cos(a)), m_body) for a in [math.pi * k / 8 for k in range(1, 9)]]
+    inner += [(NOSE["front"] - 1.5, lip * 2.0 + 0.1, m_body), (NOSE["front"] - 2.0, lip * 2.0 + 0.2, m_duct), (NOSE["front"] - 14.0, lip * 2.0 + 0.8, m_duct)]
+    previous = grid[-1]
+    for zg, inset, m in inner:
+        ring = [bm.verts.new(p) for p in make_ring(zg, *mouth, inset=inset)]
+        for k in range(ring_len):
+            k_next = (k + 1) % ring_len
+            f = bm.faces.new((previous[k], ring[k], ring[k_next], previous[k_next]))
+            f.material_index = m
+            for lp in f.loops:
+                lp[uv_layer].uv = (lp.vert.co.x / 0.14, lp.vert.co.z / 0.14)
+        previous = ring
+
+    # Cap the rear end & the back of the duct
+    for end_ring, rev, m in ((grid[0], True, m_body), (previous, False, m_duct)):
         verts = list(reversed(end_ring)) if rev else end_ring
         f = bm.faces.new(verts)
-        f.material_index = m_body
+        f.material_index = m
         for lp in f.loops:
             lp[uv_layer].uv = (0.5, 0.5)
 
@@ -555,36 +890,21 @@ def build_tub(mats):
 
     parts = [tub_obj]
 
-    # Cockpit opening padded coaming ring & dark interior
-    coam_corner = 6
-    hx, hz = 24.0, 22.0
-    rad = 9.0
-    cx = [hx - rad, -(hx - rad), -(hx - rad), hx - rad]
-    cz = [hz - rad, hz - rad, -(hz - rad), -(hz - rad)]
+    # A padded coaming round the opening's edge; its ends overlap, so there's no seam
+    outline = opening_outline()
     rim_pts = []
-    hole_pts = []
-    for c in range(4):
-        for s in range(coam_corner + 1):
-            a = (c + s / coam_corner) * (math.pi * 0.5)
-            rx = cx[c] + rad * math.cos(a)
-            rz = cz[c] + rad * math.sin(a)
-            zg = -12.0 + rz
-            top = 18.0 + (zg + 35.0) / 55.0 * 5.0
-            rim_pts.append(g2b(rx, top + 0.8, zg))
-            hole_pts.append(g2b(rx * 0.96, top + 0.3, -12.0 + rz * 0.96))
-    rim_pts.append(rim_pts[0])
-    parts.append(create_swept_tube("CockpitCoaming", rim_pts, 0.022, 0.022, sides=10, mat=mats["padding_vinyl"]))
-
-    bm_hole = bmesh.new()
-    uv_h = bm_hole.loops.layers.uv.verify()
-    h_verts = [bm_hole.verts.new(p) for p in hole_pts]
-    f_hole = bm_hole.faces.new(h_verts)
-    for lp in f_hole.loops:
-        lp[uv_h].uv = (0.5, 0.5)
-    parts.append(create_mesh_object("CockpitWell", bm_hole, mats["plain_soot"], smooth=False))
+    for (xa, za), (xb, zb) in zip(outline, outline[1:] + outline[:1]):
+        count = max(1, round(math.hypot(xb - xa, zb - za) / 2.5))
+        for k in range(count):
+            x, z = xa + (xb - xa) * k / count, za + (zb - za) * k / count
+            rim_pts.append(g2b(x, on_top(whole, x, z, -0.6)[1], z))
+    rim_pts += rim_pts[:2]
+    parts.append(create_swept_tube("CockpitCoaming", rim_pts, 0.020, 0.020, sides=10, mat=mats["padding_vinyl"], cap_start=True, cap_end=True))
 
     # Carbon seat back & headrest
     parts.append(create_rounded_box("SeatBack", g2b(0, 30, -26), (0.17, 0.03, 0.14), 0.025, mats["carbon_aero"]))
+    parts.append(create_rounded_box("SeatLower", g2b(0, 9, -25.5), (0.17, 0.025, 0.11), 0.020, mats["carbon_aero"]))
+    parts.append(create_rounded_box("SeatCushion", g2b(0, 1, -10), (0.17, 0.15, 0.03), 0.020, mats["padding_vinyl"]))
 
     # Side carbon aero panels
     for s in (-1, 1):
@@ -603,72 +923,120 @@ def build_tub(mats):
     sw_pts = []
     for i in range(37):
         a = i * 2.0 * math.pi / 36.0
-        sw_pts.append(g2b(8.5 * math.cos(a), 31.0 + 8.5 * math.sin(a) * 0.95, 18.0 + 8.5 * math.sin(a) * 0.3))
+        sw_pts.append(g2b(8.5 * math.cos(a), 31.0 + 8.5 * math.sin(a) * 0.91, 18.0 + 8.5 * math.sin(a) * 0.42))
     parts.append(create_swept_tube("SteeringWheel", sw_pts, 0.013, 0.013, sides=10, mat=mats["rubber_black"]))
-    parts.append(create_swept_tube("SteeringColumn", [g2b(0, 31, 18.5), g2b(0, 24, 40)], 0.012, 0.012, sides=10, mat=mats["brushed_steel"]))
+    parts.append(create_swept_tube("SteeringColumn", [g2b(0, 31.0, 17.6), g2b(0, 21.6, 38.6)], 0.013, 0.013, sides=10, mat=mats["brushed_steel"]))
+    parts.append(create_ellipsoid("SteeringHub", g2b(0, 31.0, 17.6), (0.020, 0.010, 0.020), mats["brushed_steel"], 14, 8))
+    for k, a in enumerate((0.0, math.pi, math.pi * 1.5)):
+        parts.append(create_swept_tube(f"SteeringSpoke_{k}", [g2b(0, 31.0, 18.0), g2b(8.5 * math.cos(a), 31.0 + 8.5 * math.sin(a) * 0.91, 18.0 + 8.5 * math.sin(a) * 0.42)], 0.006, 0.006, 8, mats["brushed_steel"]))
+    parts.extend(build_dashboard(whole, mats))
 
     # Propshaft tunnel
     parts.append(create_swept_tube("Propshaft", [g2b(0, 7, 64), g2b(0, -16, -110)], 0.030, 0.030, sides=12, mat=mats["brushed_steel"]))
 
-    # Nose radiator core tucked neatly inside the nose cone
-    parts.append(create_rounded_box("RadiatorCore", g2b(0, -13.0, 145.0), (0.105, 0.020, 0.055), 0.008, mats["cast_dark"]))
+    parts.extend(build_grille(mats))
+    return lean(parts)
+
+
+def build_helmet(mats):
+    """A full-face helmet, longer than it's wide, with a chin bar, a visor that wraps round it, and the car's
+    own stripe and band."""
+    middle, size = (0.0, 48.0, -7.0), 0.95
+    # height, half the width, how far it reaches forwards and back
+    shape = [(12.8, -5.4, -5.6, -6.2), (13.5, 0.0, 0.0, 0.0), (12.8, 5.4, 5.6, 6.2), (11.0, 8.7, 9.4, 10.2), (8.0, 11.1, 12.5, 13.3),
+             (4.0, 12.3, 14.3, 14.8), (-1.0, 12.4, 15.4, 14.6), (-5.0, 12.0, 16.2, 13.0), (-8.5, 11.2, 16.0, 11.0), (-11.0, 10.2, 14.6, 9.4),
+             (-12.4, 9.2, 13.0, 8.4), (-13.2, 8.2, 11.6, 7.4)]
+    rows = catmull_rom([Vector((a, b, c)) for a, b, c, d in shape], 4)[4:]
+    backs = catmull_rom([Vector((a, b, d)) for a, b, c, d in shape], 4)[4:]
+    around = 72
+
+    def place(x, y, z):
+        return g2b(middle[0] + x * size, middle[1] + y * size, middle[2] + z * size)
+
+    def local(co):
+        return (co.x * 100.0 - middle[0]) / size, (co.z * 100.0 - middle[1]) / size, (-co.y * 100.0 - middle[2]) / size
+
+    def outside_visor(co):
+        x, y, z = local(co)
+        u = abs(math.atan2(x, z)) * 13.5                # how far round from the front
+        half_u, corner = 24.0, 2.0
+        half_y = 4.3 - 2.2 * min(u / half_u, 1.1) ** 2
+        qu, qy = u - half_u + corner, abs(y - 2.0) - half_y + corner
+        return math.hypot(max(qu, 0.0), max(qy, 0.0)) + min(max(qu, qy), 0.0) - corner
+
+    def outside_stripe(co):
+        x, y, z = local(co)
+        return joined(abs(x) - 1.9, y + 9.6, 3.5)
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    rings = []
+    for (y, w, front), (_, _, back) in zip(rows[1:], backs[1:]):
+        ring = []
+        for k in range(around):
+            a = 2.0 * math.pi * k / around
+            s, c = math.sin(a), math.cos(a)
+            ring.append(bm.verts.new(place(w * math.copysign(abs(s) ** 0.94, s), y, (front if c > 0.0 else back) * c)))
+        rings.append(ring)
+    top = bm.verts.new(place(0.0, rows[0][0], 0.0))
+    for k in range(around):
+        bm.faces.new((top, rings[0][k], rings[0][(k + 1) % around]))
+    for a, b in zip(rings, rings[1:]):
+        for k in range(around):
+            bm.faces.new((a[k], b[k], b[(k + 1) % around], a[(k + 1) % around]))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    cut_along(bm, outside_visor)
+
+    # The visor: the shell's own surface there, a little outside it, with an edge going back into it
+    glass = bm.copy()
+    bmesh.ops.delete(glass, geom=[f for f in glass.faces if outside_visor(f.calc_center_median()) > 0.0], context="FACES")
+    glass.normal_update()
+    for v, n in [(v, v.normal.copy()) for v in glass.verts]:
+        v.co += n * 0.0035
+    edge = bmesh.ops.extrude_edge_only(glass, edges=[e for e in glass.edges if len(e.link_faces) == 1])["geom"]
+    centre = place(0.0, 2.0, 0.0)
+    for v in [v for v in edge if isinstance(v, bmesh.types.BMVert)]:
+        v.co += (centre - v.co).normalized() * 0.008
+    parts = [create_mesh_object("DriverVisor", glass, mats["visor_dark"], smooth=True)]
+
+    cut_along(bm, outside_stripe)
+    painted = [(f, outside_stripe(f.calc_center_median()) < 0.0) for f in bm.faces]
+    shell = create_mesh_object("DriverHelmet", bmesh.new(), mats["paint_helmet"], smooth=True)
+    m_shell, m_stripe = ensure_material_slot(shell, mats["paint_helmet"]), ensure_material_slot(shell, mats["paint_helmet_stripe"])
+    for f, stripe in painted:
+        f.smooth = True
+        f.material_index = m_stripe if stripe else m_shell
+        for loop in f.loops:
+            loop[uv_layer].uv = (0.5, 0.5)
+    bm.to_mesh(shell.data)
+    bm.free()
+    parts.insert(0, shell)
+
+    # The padded edge round the neck, the visor's pivots, and the slots in the chin bar
+    y, w, front, back = -13.0, 8.5, 12.0, 7.7
+    rim = []
+    for k in range(around + 2):
+        a = 2.0 * math.pi * k / around
+        rim.append(place(w * math.sin(a), y, (front if math.cos(a) > 0.0 else back) * math.cos(a)))
+    parts.append(create_swept_tube("DriverHelmetRim", rim, 0.007, 0.007, 8, mats["rubber_black"]))
+    for s in (-1, 1):
+        parts.append(create_lathe_axis(f"DriverVisorPivot_{s}", [(0.0, 0.008), (0.009, 0.008), (0.012, 0.005), (0.012, -0.006)],
+                                       place(s * 12.35, 2.0, -0.6), Vector((s, 0.0, 0.0)), 18, mats["brushed_steel"]))
+        parts.append(create_rounded_box(f"DriverVent_{s}", place(s * 4.4, -6.2, 14.75), (0.016, 0.010, 0.0035), 0.003, mats["rubber_black"],
+                                        segments=1, rot_euler=(0.0, 0.0, s * 0.30)))
     return parts
 
 
 def build_driver(mats):
-    parts = []
-    # Helmet shell + stripe + dark visor
-    parts.append(create_ellipsoid("DriverHelmet", g2b(0, 47, -8), (0.12, 0.135, 0.13), mats["paint_helmet"], u_seg=28, v_seg=18))
+    parts = build_helmet(mats)
+    parts.append(create_swept_tube("DriverNeck", [g2b(0, 30, -12), g2b(0, 42, -8)], 0.058, 0.056, sides=14, mat=mats["rubber_black"]))
 
-    # Helmet stripe along top arc
-    bm_st = bmesh.new()
-    uv_st = bm_st.loops.layers.uv.verify()
-    nu, nv = 20, 3
-    grid = []
-    for j in range(nv + 1):
-        side = (j / nv - 0.5) * 0.20
-        row = []
-        for i in range(nu + 1):
-            a = -0.15 + (i / nu) * math.pi * 0.92
-            p = g2b(
-                math.sin(side) * 12.15,
-                47.0 + math.sin(a) * 13.12 * math.cos(side),
-                -8.0 - math.cos(a) * 13.62 * math.cos(side),
-            )
-            row.append(bm_st.verts.new(p))
-        grid.append(row)
-    for j in range(nv):
-        for i in range(nu):
-            f = bm_st.faces.new((grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]))
-            for lp in f.loops:
-                lp[uv_st].uv = (0.5, 0.5)
-    parts.append(create_mesh_object("DriverHelmetStripe", bm_st, mats["paint_helmet_stripe"], smooth=True))
-
-    # Curved visor
-    bm_v = bmesh.new()
-    uv_v = bm_v.loops.layers.uv.verify()
-    v_nu, v_nv = 20, 8
-    v_grid = []
-    for j in range(v_nv + 1):
-        ev = -0.25 + (j / v_nv) * 0.55
-        row = []
-        for i in range(v_nu + 1):
-            au = (i / v_nu - 0.5) * 2.3
-            p = g2b(
-                math.sin(au) * math.cos(ev) * 12.4,
-                47.0 + math.sin(ev) * 13.35,
-                -8.0 + math.cos(au) * math.cos(ev) * 13.9,
-            )
-            row.append(bm_v.verts.new(p))
-        v_grid.append(row)
-    for j in range(v_nv):
-        for i in range(v_nu):
-            f = bm_v.faces.new((v_grid[j][i], v_grid[j][i + 1], v_grid[j + 1][i + 1], v_grid[j + 1][i]))
-            for lp in f.loops:
-                lp[uv_v].uv = (0.5, 0.5)
-    parts.append(create_mesh_object("DriverVisor", bm_v, mats["visor_dark"], smooth=True))
-
-    # Torso, arms, gloves
+    # Torso, legs (under the dashboard), arms, gloves
+    parts.append(create_rounded_box("DriverWaist", g2b(0, 12, -14), (0.135, 0.085, 0.11), 0.06, mats["padding_suit"]))
+    for s in (-1, 1):
+        leg = [g2b(s * 7, 8, -12), g2b(s * 9, 13, 10), g2b(s * 9.5, 10, 26), g2b(s * 9, 4, 36)]
+        parts.append(create_swept_tube(f"DriverLeg_{s}", leg, 0.062, 0.048, sides=14, mat=mats["padding_suit"], smooth_steps=4))
     parts.append(create_rounded_box("DriverTorso", g2b(0, 26, -14), (0.15, 0.09, 0.08), 0.06, mats["padding_suit"]))
     for s in (-1, 1):
         arm_pts = [g2b(s * 13, 29, -12), g2b(s * 17, 22, 0), g2b(s * 12, 27, 12), g2b(s * 8, 31, 17)]
@@ -679,7 +1047,7 @@ def build_driver(mats):
         )
         parts.append(create_ellipsoid(f"DriverGlove_{s}", g2b(s * 8, 31, 17), (0.028, 0.032, 0.028), mats["rubber_black"], 12, 8))
 
-    return parts
+    return lean(parts)
 
 
 def build_rollcage_and_bumpers(mats):
@@ -687,42 +1055,152 @@ def build_rollcage_and_bumpers(mats):
     cage_r = 0.022
     # Main rear hoop & front hoop
     rear_hoop = [g2b(-30, 16, -33), g2b(-29, 52, -35), g2b(-22, 70, -36), g2b(22, 70, -36), g2b(29, 52, -35), g2b(30, 16, -33)]
-    front_hoop = [g2b(-32, 21, 40), g2b(-30, 50, 41), g2b(-23, 69, 42), g2b(23, 69, 42), g2b(30, 50, 41), g2b(32, 21, 40)]
+    front_hoop = [g2b(-29.5, 12, 40), g2b(-31.5, 24, 40), g2b(-30, 50, 41), g2b(-23, 69, 42), g2b(23, 69, 42), g2b(30, 50, 41), g2b(31.5, 24, 40), g2b(29.5, 12, 40)]
     parts.append(create_swept_tube("CageRearHoop", rear_hoop, cage_r, cage_r, sides=12, mat=mats["paint_cage"], smooth_steps=8))
     parts.append(create_swept_tube("CageFrontHoop", front_hoop, cage_r, cage_r, sides=12, mat=mats["paint_cage"], smooth_steps=8))
 
+    bar = COCKPIT["bar"]
+    parts.append(create_swept_tube("CageCrossBar", [g2b(-30.6, bar, 40.5), g2b(30.6, bar, 40.5)], cage_r * 0.9, cage_r * 0.9, 12, mats["paint_cage"]))
     for s in (-1, 1):
         parts.append(create_swept_tube(f"CageTopRail_{s}", [g2b(s * 23.5, 69.6, -36), g2b(s * 23.5, 69.2, 42)], cage_r, cage_r, 12, mats["paint_cage"]))
         parts.append(create_swept_tube(f"CageRearStay_{s}", [g2b(s * 24, 66, -37), g2b(s * 21, 7, -120)], cage_r * 0.9, cage_r * 0.9, 12, mats["paint_cage"]))
-        parts.append(create_swept_tube(f"CageFrontStay_{s}", [g2b(s * 31.5, 22, 41), g2b(s * 28.5, 8, 62), g2b(s * 26.0, -8, 118), g2b(s * 24.0, 10, 122)], cage_r * 0.9, cage_r * 0.9, 12, mats["paint_cage"], cap_start=True, cap_end=True))
+        parts.append(create_swept_tube(f"CageFrontStay_{s}", [g2b(s * 31.5, 22, 41), g2b(s * 28.5, 8, 62), g2b(s * 26.0, -6, 98), g2b(s * 18.0, -8, 116)], cage_r * 0.9, cage_r * 0.9, 12, mats["paint_cage"], cap_start=True, cap_end=True))
         nerf = [g2b(s * 31, -10, -100), g2b(s * 37, -7, -84), g2b(s * 37.5, -6, 0), g2b(s * 37, -7, 50), g2b(s * 30.5, -10, 64)]
         parts.append(create_swept_tube(f"NerfBar_{s}", nerf, 0.020, 0.020, 12, mats["chrome"], smooth_steps=6))
 
     parts.append(create_swept_tube("CageDiagonal", [g2b(-28, 20, -33.5), g2b(23, 68, -36)], cage_r * 0.9, cage_r * 0.9, 12, mats["paint_cage"]))
     parts.append(create_swept_tube("HeadrestPad", [g2b(-14, 69.5, -36), g2b(14, 69.5, -36)], 0.040, 0.040, 14, mats["padding_vinyl"], cap_start=True, cap_end=True))
 
-    # Front & rear tubular chrome stunt bumpers
-    front_bumper = [g2b(-15, -17, 160), g2b(-12, -15, 175), g2b(0, -14, 178), g2b(12, -15, 175), g2b(15, -17, 160)]
+    # Rear tubular chrome stunt bumper
     rear_bumper = [g2b(-22, -14, -146), g2b(-20, -10, -160), g2b(0, -9, -164), g2b(20, -10, -160), g2b(22, -14, -146)]
-    parts.append(create_swept_tube("FrontBumper", front_bumper, 0.018, 0.018, 12, mats["chrome"], smooth_steps=6, cap_start=True, cap_end=True))
     parts.append(create_swept_tube("RearBumper", rear_bumper, 0.018, 0.018, 12, mats["chrome"], smooth_steps=6, cap_start=True, cap_end=True))
 
     # Glowing tail lights
     for s in (-1, 1):
         parts.append(create_ellipsoid(f"TailLight_{s}", g2b(s * 10, -4, -151.5), (0.032, 0.012, 0.020), mats["glow"], 12, 8))
 
-    return parts
+    return lean(parts)
+
+
+def build_pylon(name, xg, base, tail, mat):
+    """A streamlined strut between the tail and the wing. Each end flares out in a rounded fillet that
+    follows the surface it meets, however high or tilted the wing is. tail: the tub's BVHTree."""
+    chord, lead, tilt = REAR["chord"], REAR["lead"], REAR["tilt"]
+    length, edge, fillet = 16.0, 0.5, REAR["strut_fillet"]
+    half_thick = REAR["strut"] * 0.5 - edge
+    front = lead - chord * math.cos(tilt) * 0.5 + length * 0.5
+
+    def wing_underside(z):
+        along = min(max((lead - z) / math.cos(tilt), 0.0), chord)
+        c = along / chord
+        thick = 5.0 * 0.13 * chord * (0.2969 * math.sqrt(c) - 0.126 * c - 0.3516 * c * c + 0.2843 * c ** 3 - 0.1036 * c ** 4)
+        return base + along * math.sin(tilt) - 0.2 * chord * c * (1.0 - c) - thick
+
+    def tail_top(x, z):
+        hit = tail.ray_cast(g2b(x, 60.0, z), Vector((0.0, 0.0, -1.0)))[0]
+        return hit.z * 100.0 if hit else 0.0
+
+    # The outline seen from above: points and which way is out, in (x, z). The back edge is rounded
+    n = 24
+    side = []
+    for k in range(n + 1):
+        s = 0.5 * (1.0 - math.cos(math.pi * k / n))     # 0 at the front, 1 at the back
+        w = half_thick * (2.969 * math.sqrt(s) - 1.26 * s - 3.516 * s * s + 2.843 * s ** 3 - 1.036 * s ** 4)
+        side.append((max(w, 0.0), front - edge - s * (length - 2.0 * edge)))
+    outline = []
+    for k, (w, z) in enumerate(side):
+        a, b = side[max(k - 1, 0)], side[min(k + 1, n)]
+        out = (1.0, 0.0) if k else (0.0, 1.0)
+        if 0 < k:
+            dx, dz = b[0] - a[0], b[1] - a[1]
+            size = math.hypot(dx, dz)
+            out = (-dz / size, dx / size)
+        outline.append((w, z, out[0], out[1]))
+    w, z, ox, oz = outline[-1]
+    start = math.atan2(oz, ox)
+    for k in range(1, 9):                               # round the back edge to straight back
+        a = start + (-math.pi / 2.0 - start) * k / 8.0
+        outline.append((0.0, z, math.cos(a), math.sin(a)))
+    outline += [(-w, z, -ox, oz) for w, z, ox, oz in reversed(outline[1:-1])]
+
+    # Rings from the foot to the wing: how far out, and how far from which surface. The fillet meets
+    # the surface at a slight angle and carries on into it, so that the join is a clean line
+    steps, meet = 9, math.radians(22.0)
+    radius = fillet / (1.0 - math.sin(meet))
+    arc = []
+    for k in range(steps + 1):
+        a = meet + (math.pi / 2.0 - meet) * k / steps
+        arc.append((radius * (1.0 - math.sin(a)), radius * (math.cos(meet) - math.cos(a))))
+    skirt = (fillet + 1.6, -1.6 * math.tan(meet))
+    rings = [(o, h, "tail") for o, h in [skirt] + arc] + [(o, h, "wing") for o, h in reversed([skirt] + arc)]
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    verts = []
+    for out, height, surface in rings:
+        ring = []
+        for px, pz, ox, oz in outline:
+            x, z = xg + px + ox * (edge + out), pz + oz * (edge + out)
+            y = tail_top(x, z) + height if surface == "tail" else wing_underside(z) - height
+            ring.append(bm.verts.new(g2b(x, y, z)))
+        verts.append(ring)
+    m = len(outline)
+    for a, b in zip(verts, verts[1:]):
+        for k in range(m):
+            f = bm.faces.new((a[k], a[(k + 1) % m], b[(k + 1) % m], b[k]))
+            for loop in f.loops:
+                loop[uv_layer].uv = (loop.vert.co.y / 0.14, loop.vert.co.z / 0.14)
+    bm.faces.new(verts[0])
+    bm.faces.new(verts[-1])
+    return create_mesh_object(name, bm, mat, smooth=True)
+
+
+def build_endplate(name, xg, base, mat):
+    """A plate on the end of the wing, lying along it: its top and bottom edges are parallel to the wing's plane."""
+    chord, lead, tilt = REAR["chord"], REAR["lead"], REAR["tilt"]
+    half_thick, edge, over = 0.7, 0.45, 2.0         # over: how far it reaches past the wing, front and back
+    u0, u1, v0, v1 = -over, chord + over, -REAR["plate_down"], REAR["plate_up"]
+    corner = min(REAR["plate_corner"], (v1 - v0) * 0.5)
+
+    def outline(inset):
+        ring = []
+        c = corner - inset
+        for cu, cv, first in ((u1 - corner, v1 - corner, 0.0), (u0 + corner, v1 - corner, 90.0),
+                              (u0 + corner, v0 + corner, 180.0), (u1 - corner, v0 + corner, 270.0)):
+            for k in range(11):
+                a = math.radians(first + 9.0 * k)
+                ring.append((cu + c * math.cos(a), cv + c * math.sin(a)))
+        return ring
+
+    # across the plate: a flat side, a rounded edge, and the other side
+    steps = 4
+    arc = [(edge * (1.0 - math.sin(a)), half_thick - edge * (1.0 - math.cos(a))) for a in [math.pi / 2.0 * k / steps for k in range(steps + 1)]]
+    rings = [(edge + 0.4, half_thick)] + arc
+    rings += [(inset, -x) for inset, x in reversed(rings)]
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    verts = []
+    for inset, x in rings:
+        verts.append([bm.verts.new(g2b(xg + x, base + u * math.sin(tilt) + v * math.cos(tilt),
+                                       lead - u * math.cos(tilt) + v * math.sin(tilt))) for u, v in outline(inset)])
+    m = len(verts[0])
+    for a, b in zip(verts, verts[1:]):
+        for k in range(m):
+            bm.faces.new((a[k], a[(k + 1) % m], b[(k + 1) % m], b[k]))
+    bm.faces.new(verts[0])
+    bm.faces.new(verts[-1])
+    for f in bm.faces:
+        for loop in f.loops:
+            loop[uv_layer].uv = (loop.vert.co.y / 0.14, loop.vert.co.z / 0.14)
+    return create_mesh_object(name, bm, mat, smooth=True)
 
 
 def build_spoiler(mats):
-    """Low, wide inverted NACA aerofoil rear spoiler, 12 cm above the rear tyres (raised 7 cm on 2026-12-14)."""
+    """Low, wide inverted NACA aerofoil rear spoiler, just above the rear tyres."""
     parts = []
-    chord = 34.0
-    span = 81.0
-    lead = -112.0
-    tilt = 0.22
-    rear_wheel_top_y = -40.5 + 29.0 * 2.0 + 12.0  # -11.5 + 29 + 12 = 29.5 cm
-    base = rear_wheel_top_y
+    chord, span, lead, tilt = REAR["chord"], REAR["span"], REAR["lead"], REAR["tilt"]
+    base = GROUND + REAR["radius"] * 2.0 + REAR["gap"]
 
     def aerofoil_ring(xg):
         ring = []
@@ -762,13 +1240,11 @@ def build_spoiler(mats):
     te = g2b(0.0, base + chord * math.sin(tilt) + 1.2, lead - chord * math.cos(tilt) + 0.4)
     parts.append(create_rounded_box("SpoilerGurney", te, ((span - 0.5) / 100.0, 0.0035, 0.013), 0.003, mats["carbon_aero"], segments=1))
 
-    # End plates & mounting pylons
+    # End plates & mounting pylons, which stand on the tail (build_tub comes first)
+    tail = tub_surface()
     for s in (-1, 1):
-        ep_c = g2b(s * (span + 0.8), base + 3.0, lead - chord * 0.5 - 1.0)
-        parts.append(create_rounded_box(f"SpoilerEndplate_{s}", ep_c, (0.007, chord * 0.005 + 0.020, 0.045), 0.005, mats["paint_body"], segments=2))
-        # (reaching down to the tail at the same place as before the wing was raised)
-        pylon_c = g2b(s * 16.0, base - 12.5, lead - chord * 0.5)
-        parts.append(create_rounded_box(f"SpoilerPylon_{s}", pylon_c, (0.010, 0.080, 0.135), 0.008, mats["carbon_aero"], segments=1))
+        parts.append(build_endplate(f"SpoilerEndplate_{s}", s * (span + 0.8), base, mats["paint_body"]))
+        parts.append(build_pylon(f"SpoilerPylon_{s}", s * 16.0, base, tail, mats["carbon_aero"]))
 
     return parts
 
@@ -876,34 +1352,45 @@ def build_engine_and_flames(mats):
             flames.append(empty)
             flame_idx += 1
 
-    return parts, flames
+    return lean(parts), lean(flames)
 
 
 def build_suspension(mats):
     """4-corner wishbones, live rear axle, uprights, coil-overs with helical springs & gold calipers."""
     parts = []
+    tub = tub_surface()
+    steel = mats["brushed_steel"]
     wheel_configs = [
-        ("FL", (-60.0, -16.5, 128.0), 24.0, True),
-        ("FR", (60.0, -16.5, 128.0), 24.0, True),
-        ("RL", (-59.0, -11.5, -128.0), 29.0, False),
-        ("RR", (59.0, -11.5, -128.0), 29.0, False),
+        ("FL", front_hub(-1), FRONT["radius"], True),
+        ("FR", front_hub(1), FRONT["radius"], True),
+        ("RL", (-59.0, rear_axle_y(), -128.0), REAR["radius"], False),
+        ("RR", (59.0, rear_axle_y(), -128.0), REAR["radius"], False),
     ]
 
     for tag, (cx, cy, cz), wr, is_front in wheel_configs:
         s = -1.0 if cx < 0 else 1.0
-        hub = s * (41.0 if is_front else 37.0)
+        hub = s * (41.0 if is_front else 57.0 - REAR["width"] / 2.0)
         if is_front:
-            parts.append(create_swept_tube(f"LowerWishbone_{tag}", [g2b(s * 26, -24, cz - 16), g2b(hub, cy - 7, cz), g2b(s * 26, -24, cz + 14)], 0.013, 0.013, 8, mats["brushed_steel"], cap_start=True, cap_end=True))
-            parts.append(create_swept_tube(f"UpperWishbone_{tag}", [g2b(s * 25, -4, cz - 13), g2b(hub, cy + 8, cz), g2b(s * 24, -4, cz + 11)], 0.012, 0.012, 8, mats["brushed_steel"], cap_start=True, cap_end=True))
+            # each arm's inner ends go into the body, with a bracket on its surface
+            for arm, y_in, y_hub, thick in (("Lower", -20.0, cy - 7.0, 1.3), ("Upper", -7.0, cy + 8.0, 1.2)):
+                ends = [on_side(tub, s, y_in, cz - 16.0), on_side(tub, s, y_in, cz + 14.0)]
+                parts.append(create_swept_tube(f"{arm}Wishbone_{tag}", [g2b(*ends[0]), g2b(hub, y_hub, cz), g2b(*ends[1])], thick / 100.0, thick / 100.0, 8, steel, cap_start=True, cap_end=True))
+                for k, (x, y, z) in enumerate(ends):
+                    parts.append(create_rounded_box(f"{arm}Bracket_{tag}_{k}", g2b(x + s * 1.5, y, z), (0.018, 0.022, 0.024), 0.006, mats["cast_iron"], segments=2))
             parts.append(create_rounded_box(f"Upright_{tag}", g2b(hub - s * 1.5, cy, cz), (0.020, 0.030, 0.090), 0.012, mats["cast_iron"], segments=2))
             parts.append(create_swept_tube(f"StubAxle_{tag}", [g2b(hub - s * 2, cy, cz), g2b(hub + s * 4, cy, cz)], 0.022, 0.022, 12, mats["brushed_steel"], cap_start=True, cap_end=True))
         else:
             parts.append(create_swept_tube(f"RearAxle_{tag}", [g2b(s * 18, cy, cz), g2b(hub + s * 4, cy, cz)], 0.032, 0.032, 14, mats["cast_iron"], cap_start=True, cap_end=True))
-            parts.append(create_swept_tube(f"TrailingLink_{tag}", [g2b(s * 22, -22, cz + 30), g2b(s * 30, cy - 6, cz + 2)], 0.014, 0.014, 8, mats["brushed_steel"], cap_start=True, cap_end=True))
+            parts.append(create_swept_tube(f"TrailingLink_{tag}", [g2b(*leaned(s * 22, -22, cz + 30)), g2b(s * 30, cy - 6, cz + 2)], 0.014, 0.014, 8, mats["brushed_steel"], cap_start=True, cap_end=True))
 
         # Coil-over damper + rod + helical yellow spring
-        top = g2b(s * 24.0, 10.0 if is_front else 12.0, cz + (-6.0 if is_front else 8.0))
-        bottom = g2b(hub - s * 4.0, cy - 2.0, cz + (-2.0 if is_front else 4.0))
+        top = g2b(*leaned(s * 24.0, 10.0 if is_front else 12.0, cz + (-6.0 if is_front else 8.0)))
+        # its top is carried by two legs standing on the body
+        feet = (on_top(tub, s * 18.5, cz - 10.0), on_top(tub, s * 17.5, cz + 3.0)) if is_front else (on_top(tub, s * 18.5, cz + 16.0), on_top(tub, s * 17.5, cz + 4.0))
+        for k, foot in enumerate(feet):
+            parts.append(create_swept_tube(f"StrutLeg_{tag}_{k}", [g2b(*foot), top], 0.013, 0.013, 10, steel))
+        parts.append(create_ellipsoid(f"StrutMount_{tag}", top, (0.024, 0.024, 0.024), mats["cast_iron"], 14, 8))
+        bottom = g2b(hub - s * (3.0 if is_front else 4.0), cy - 2.0, cz + (-2.0 if is_front else 2.0))
         along = (bottom - top).normalized()
         length = (bottom - top).length
         parts.append(create_swept_tube(f"DamperBody_{tag}", [top, top + along * (length * 0.55)], 0.017, 0.017, 10, mats["cast_dark"], cap_start=True, cap_end=True))
@@ -925,7 +1412,7 @@ def build_suspension(mats):
         parts.append(create_rounded_box(f"Caliper_{tag}", cal_c, (0.022, 0.045, 0.030), 0.010, mats["paint_caliper"], segments=2))
 
     # Rear differential housing
-    parts.append(create_ellipsoid("Differential", g2b(0, -11.5, -128), (0.11, 0.10, 0.10), mats["cast_iron"], 20, 12))
+    parts.append(create_ellipsoid("Differential", g2b(0, rear_axle_y(), -128), (0.11, 0.10, 0.10), mats["cast_iron"], 20, 12))
     return parts
 
 
@@ -933,8 +1420,8 @@ def setup_preview_and_render(wheel_front, wheel_rear):
     """Add temporary mirrored left wheels, ground plane, studio lights, and render 4 views."""
     # Mirrored left wheels for visual preview only (never saved to car.blend/car.glb)
     for src, loc, tag in (
-        (wheel_front, (-0.60, -1.28, -0.165), "L_Front"),
-        (wheel_rear, (-0.59, 1.28, -0.115), "L_Rear"),
+        (wheel_front, g2b(*front_hub(-1)), "L_Front"),
+        (wheel_rear, g2b(-59.0, rear_axle_y(), -128.0), "L_Rear"),
     ):
         dup = bpy.data.objects.new(f"PreviewWheel_{tag}", src.data)
         dup.location = loc
@@ -1015,10 +1502,8 @@ def setup_preview_and_render(wheel_front, wheel_rear):
         bpy.ops.render.render(write_still=True)
 
 
-def main():
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-
-    mats = {
+def build_materials():
+    return {
         "paint_body": make_material("paint_body", 0xB01E26, metallic=0.45, roughness=0.35),
         "paint_cage": make_material("paint_cage", 0x6E1317, metallic=0.50, roughness=0.32),
         "paint_deck": make_material("paint_deck", 0xEEEEFA, metallic=0.15, roughness=0.32, fixed_colour=True),
@@ -1044,9 +1529,15 @@ def main():
         "plain_soot": make_material("plain_soot", 0x0B0B0B, metallic=0.0, roughness=0.95),
     }
 
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    mats = build_materials()
+
     # Build separate wheel objects at their exact +X locations
-    wheel_front = build_wheel("wheel_front", 0.24, 0.32, (0.60, -1.28, -0.165), mats)
-    wheel_rear = build_wheel("wheel_rear", 0.29, 0.40, (0.59, 1.28, -0.115), mats)
+    wheel_front = build_wheel("wheel_front", FRONT["radius"] / 100.0, FRONT["width"] / 100.0, g2b(*front_hub()), mats)
+    wheel_rear = build_wheel("wheel_rear", REAR["radius"] / 100.0, REAR["width"] / 100.0, g2b(59.0, rear_axle_y(), -128.0), mats)
 
     # Build body parts & join into a single clean 'car_body' mesh (keeps scene tidy & fast)
     body_parts = []
