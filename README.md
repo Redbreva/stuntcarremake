@@ -161,6 +161,11 @@ metres down nothing changes, from 45 it falls as if gravity was twice as strong,
 224 three times. It hits the ground no harder than before, and jumps aren't affected.
 `--classic-rules` turns this off too.
 
+A crane puts the car on the track, as on the Amiga: it lifts the car from beside the
+track and swings it over the road. At the start of a race it drops the car by itself,
+and the opponent waits for that. When the car has come off the track, press boost to
+drop it. With `--classic-rules` there's no crane.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

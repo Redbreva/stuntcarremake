@@ -28,6 +28,9 @@ damage has to last through the car being put back on the track.
 `falls-super-5-ski-jump-18000` is the same keys as that race with the line `rules falls` (`mac-edition` only): the car falls
 faster from high up. Its first fall is from 136 m.
 
+`crane-std-1-little-ramp-19000` and `crane-super-4-big-ramp-15000` are the same races with `rules crane` (`--crane`): the
+drop start, then the car lifted from both sides of the track. Boost is tapped every 3 seconds, which drops it.
+
 ## Running them
 
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac
