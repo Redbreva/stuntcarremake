@@ -33,6 +33,7 @@ struct OpponentView
 	// for the hi-res audio
 	long speed;							// opponents_z_speed: its forward speed, in player_z_speed's units
 	bool accelerating;					// its engine is pushing it on (not braking, nor in the air)
+	bool on_chains;						// waiting above the track for the player's drop start (--crane)
 };
 
 struct CameraView
@@ -53,6 +54,7 @@ struct PlayerView
 	long boost_left;					// boostReserve
 	long boost_full;					// what the race started with (the track's StandardBoost or SuperBoost)
 	long boost_on;						// boost_activated: the flames are showing
+	bool on_chains;						// hanging from the crane (--crane)
 	long steering;						// left_right_value: -15 left, 15 right, 0 straight or off the road
 	long left_wheel_angle, right_wheel_angle;
 	long front_left_below_road, front_right_below_road;	// for the cockpit wheels
@@ -72,6 +74,7 @@ struct RaceView
 	bool super_league;
 	bool finished, won;
 	bool wrecked;						// the player's car is wrecked, which lost the race (--wreck)
+	long crane_prompt;					// CranePrompt: 1 the crane is about to drop the car, 2 when boost is pressed
 	bool paused;
 	long track_draw_mode;				// bTrackDrawMode
 	long start_piece;					// the start line is at the end of this piece (StartLinePiece)

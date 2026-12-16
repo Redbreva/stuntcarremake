@@ -164,6 +164,17 @@ void DrawGameOver( SDL_Surface *to, const PanelMenu &menu )
 	DrawHint( to, "M", menu.joystick ? PadName( PAD_BOOST ) : "", "Back to the tracks", x + 22, x + (menu.joystick ? 130 : 72), y + 115 );
 }
 
+// The car hangs over the track, and the player says when
+void DrawOnCrane( SDL_Surface *to, const PanelMenu &menu )
+{
+	float s = unit, w = menu.joystick ? 314 : 268, h = 62, x = (PANELS_WIDTH - w) / 2, y = 116;
+	DrawPanel( to, x, y, w, h );
+	float words = DrawKey( to, unit, "SPACE", x + 20, y + 31 );
+	if (menu.joystick)
+		words = DrawKey( to, unit, PadName( PAD_BOOST ), words, y + 31 );
+	Text( to, "DROP THE CAR", (words + 8) * s, (y + 38) * s, 20 * s, 0, 0xFFD83C );
+}
+
 // What DrawPanels needs: the text's shaders, and a square from 0 to 1 both as places and in the texture
 void PreparePanels( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd )
 {
@@ -262,6 +273,8 @@ void DrawPanels( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextur
 			DrawTracks( surface, menu );
 		else if (menu.page == PanelMenu::PREVIEW)
 			DrawPreview( surface, menu );
+		else if (menu.page == PanelMenu::ON_CRANE)
+			DrawOnCrane( surface, menu );
 		else
 			DrawGameOver( surface, menu );
 		Upload( device, cmd, &panels, surface );
