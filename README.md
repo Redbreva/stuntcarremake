@@ -119,6 +119,11 @@ On Windows, macOS, Linux and the web:
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
 - Cmd+Return switches full screen on and off (macOS)
 
+With `--crane` (not on Windows) a crane puts the car on the track, as on the Amiga:
+it lifts the car from beside the track and swings it over the road. At the start of
+a race it drops the car by itself, and the opponent waits for that. When the car has
+come off the track, press boost to drop it.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

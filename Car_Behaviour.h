@@ -78,6 +78,10 @@ extern void EngineSoundStopped (void);
 
 extern void CalculatePlayersRoadPosition (void);
 
+extern long CraneChainsBottom (void);
+
+extern long CranePrompt (void);
+
 extern void DrawOtherGraphics (void);
 extern void UpdateDamage (void);
 
