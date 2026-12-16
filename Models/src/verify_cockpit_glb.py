@@ -74,7 +74,7 @@ def main():
     assert not gltf.get("cameras"), f"Unexpected cameras: {gltf.get('cameras')}"
     assert not gltf.get("extensionsUsed", []) or "KHR_lights_punctual" not in gltf.get("extensionsUsed", []), "Unexpected lights"
 
-    for req in ["frame_top", "display", "cockpit_wheel", "cockpit_arms", "cockpit_body"] + [f"flame_{i}" for i in range(1, 9)]:
+    for req in ["frame_top", "display", "cockpit_wheel", "cockpit_arms", "cockpit_body", "steering_wheel", "speed_needle"] + [f"flame_{i}" for i in range(1, 9)]:
         assert req in nodes, f"Missing required node: {req}"
 
     # 1. Check display 4:1 aspect ratio and glTF UVs

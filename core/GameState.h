@@ -75,6 +75,7 @@ struct RaceView
 	bool paused;
 	long track_draw_mode;				// bTrackDrawMode
 	long start_piece;					// the start line is at the end of this piece (StartLinePiece)
+	float speed;						// how fast the game runs: 1 is normal (F9 and F10)
 	double start_time, end_time;		// DXUTGetTime() at the start and end of the race
 };
 
