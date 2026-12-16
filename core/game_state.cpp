@@ -134,11 +134,12 @@ const GameSteps &RecentGameSteps( void )
 // Kept in step with SmoothTick (StuntCarRacer.cpp), which does the same for the classic renderer
 void RecordGameStep( bool moved, bool cut )
 {
-	if ((GameMode != GAME_IN_PROGRESS) && (GameMode != GAME_OVER))
+	static long screen = -1;
+	if (screen != GameScreen( GameMode ))
 	{
+		screen = GameScreen( GameMode );
 		stepsStored = 0;
 		steps.known = false;
-		return;
 	}
 
 	if (moved)

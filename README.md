@@ -227,7 +227,8 @@ The macOS and Linux SDL2 builds can draw at the screen's refresh rate instead
 of at each physics step. Each picture is drawn part way between the last two
 physics steps, so the picture is about one step (roughly 120 ms) behind the
 game. The physics and the 50 Hz game tick are not changed. It is off by
-default: start the game with `--smooth`, or press I while playing.
+default: start the game with `--smooth`, or press I. The track menu and preview
+are drawn the same way.
 
 [![Play on Youtube](https://img.youtube.com/vi/qKTFntQtG6E/0.jpg)](https://www.youtube.com/watch?v=qKTFntQtG6E)
 
