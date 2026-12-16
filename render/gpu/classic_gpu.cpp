@@ -509,9 +509,9 @@ void ClassicGpuShow( void )
 	SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
 	if (!cmd)
 		return;
-	SDL_GPUTexture *picture = NULL;
 	Uint32 w = 0, h = 0;
-	if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &picture, &w, &h ) || !picture)
+	SDL_GPUTexture *picture = StartGpuPicture( cmd, &w, &h );
+	if (!picture)
 	{
 		SDL_SubmitGPUCommandBuffer( cmd );		// the window is hidden or minimised
 		return;
@@ -565,5 +565,14 @@ void ClassicGpuShow( void )
 		DrawRange( cmd, pass, flat, draws.size(), false );
 		SDL_EndGPURenderPass( pass );
 	}
+	// In full screen on the Mac there are black bars round the picture (StuntCarRacer.cpp: ApplyScreenSize)
+	SDL_Rect area = { 0, 0, static_cast<int>(w), static_cast<int>(h) };
+	if (!draws.empty())
+	{
+		const GLint *v = draws.back().state.viewport;
+		SDL_Rect seen = { v[0], static_cast<int>(h) - v[1] - v[3], v[2], v[3] };
+		area = seen;
+	}
+	FinishGpuPicture( cmd, &area );
 	SDL_SubmitGPUCommandBuffer( cmd );
 }

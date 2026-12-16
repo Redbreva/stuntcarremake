@@ -15,6 +15,14 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 
 // The driving controls held now, as KEY_P1_ flags
 DWORD GamepadInput();
+
+#ifdef USE_SDL3
+bool GamepadConnected();
+
+// Which names the gamepad's buttons have. GAMEPAD_XBOX for any other make too, or if there's none.
+enum GamepadMake { GAMEPAD_XBOX, GAMEPAD_PS3, GAMEPAD_PS4, GAMEPAD_PS5 };
+GamepadMake GamepadButtons();
+#endif
 #endif
 
 #endif

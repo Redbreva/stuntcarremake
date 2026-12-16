@@ -25,4 +25,10 @@ void GiveBackGpuDevice( void );
 // Vsync as the game asks for it now (PlatformSetSwapInterval): call before each picture
 void ApplyGpuSwapInterval( void );
 
+// The texture to draw the next picture on, the window's own, and its size. NULL when the window is hidden
+// or minimised. Then, when the picture is drawn and before cmd is submitted, FinishGpuPicture, which lays
+// the menu's panels over it (render/gpu/panels.h). area: the part that isn't black bars, if not all.
+SDL_GPUTexture *StartGpuPicture( SDL_GPUCommandBuffer *cmd, Uint32 *width, Uint32 *height );
+void FinishGpuPicture( SDL_GPUCommandBuffer *cmd, const SDL_Rect *area = NULL );
+
 #endif
