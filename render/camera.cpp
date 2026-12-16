@@ -54,11 +54,21 @@ Pose Between( const Pose &from, const Pose &to, float amount )
 }
 
 // The track menu and preview look at a point (D3DXMatrixLookAtLH is glm::lookAt in dx_linux)
-static glm::mat4 LookAtMatrix( const CameraView &camera )
+static glm::vec3 LookFrom( const CameraView &camera )
 {
-	return glm::lookAt( glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) ),
-						glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) ),
-						glm::vec3( 0, 1, 0 ) );
+	return glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) );
+}
+
+static glm::vec3 LookTo( const CameraView &camera )
+{
+	return glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) );
+}
+
+// back: 0 at to, 1 at from
+static glm::mat4 LookAtMatrix( const CameraView &from, const CameraView &to, float back )
+{
+	return glm::lookAt( LookFrom( to ) - (LookFrom( to ) - LookFrom( from )) * back,
+						LookTo( to ) - (LookTo( to ) - LookTo( from )) * back, glm::vec3( 0, 1, 0 ) );
 }
 
 // The classic view (OnFrameMove): move to the viewpoint, then turn. Its last step,
@@ -84,17 +94,25 @@ ScenePoses PosesFor( const GameState &state, double fraction )
 	s.player = PlayerPose( state.player.car );
 	s.opponent = OpponentPose( state.opponent );
 	const GameSteps &steps = RecentGameSteps();
-	if (s.racing && steps.known && fraction < 1.0)
+	const bool lookAt = !s.racing;			// the track menu and preview
+	bool between = steps.known && fraction < 1.0 && GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode );
+	if (between)
 	{
 		float amount = static_cast<float>(fraction < 0.0 ? 0.0 : fraction);
 		float carAmount = steps.player_cut ? 1.0f : amount;
 		float opponentAmount = steps.opponent_cut ? 1.0f : amount;
-		s.camera = Between( CameraPose( steps.previous.camera ), CameraPose( steps.latest.camera ), carAmount );
+		if (lookAt)
+			s.view = LookAtMatrix( steps.previous.camera, steps.latest.camera, 1.0f - opponentAmount );	// the preview's camera follows the opponent
+		else
+			s.camera = Between( CameraPose( steps.previous.camera ), CameraPose( steps.latest.camera ), carAmount );
 		s.player = Between( PlayerPose( steps.previous.player.car ), PlayerPose( steps.latest.player.car ), carAmount );
 		s.opponent = Between( OpponentPose( steps.previous.opponent ), OpponentPose( steps.latest.opponent ), opponentAmount );
 	}
 
-	s.view = state.race.mode == 0 || state.race.mode == 1 ? LookAtMatrix( state.camera ) : ViewMatrix( s.camera );
+	if (!lookAt)
+		s.view = ViewMatrix( s.camera );
+	else if (!between)
+		s.view = LookAtMatrix( state.camera, state.camera, 0.0f );
 	return s;
 }
 
