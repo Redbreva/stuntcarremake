@@ -10,12 +10,15 @@
 #include <stdlib.h>
 #include "render/gpu/gpu_device.h"
 #include "render/gpu/bbc_frame.h"
+#include "render/gpu/panels.h"
 #include "platform/window.h"
 
 static SDL_GPUDevice *device = NULL;
 static int users = 0;
 static int swapInterval = -1;		// the one the window has
 static SDL_GPUTexture *screen = NULL;	// the window's texture, for the picture being drawn
+static SDL_GPUTexture *picture = NULL;	// what it's drawn on: that, or the frame's
+static Uint32 pictureWidth, pictureHeight;
 
 bool GpuAvailable( void )
 {
@@ -48,6 +51,7 @@ void GiveBackGpuDevice( void )
 	if (users == 0 || --users > 0)
 		return;
 	FrameDestroy( device );
+	DestroyPanels( device );
 	SDL_ReleaseWindowFromGPUDevice( device, PlatformGPUWindow() );
 	SDL_DestroyGPUDevice( device );
 	device = NULL;
@@ -70,15 +74,20 @@ void ApplyGpuSwapInterval( void )
 
 SDL_GPUTexture *StartGpuPicture( SDL_GPUCommandBuffer *cmd, Uint32 *width, Uint32 *height )
 {
+	screen = picture = NULL;
 	SDL_Window *window = PlatformGPUWindow();
-	screen = NULL;
-	if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &screen, width, height ) || !screen)
+	if (!SDL_WaitAndAcquireGPUSwapchainTexture( cmd, window, &screen, &pictureWidth, &pictureHeight ) || !screen)
 		return NULL;
-	return FrameOn() ? FrameStart( device, window, width, height ) : screen;
+	picture = FrameOn() ? FrameStart( device, window, &pictureWidth, &pictureHeight ) : screen;
+	*width = pictureWidth;
+	*height = pictureHeight;
+	return picture;
 }
 
-void FinishGpuPicture( SDL_GPUCommandBuffer *cmd )
+void FinishGpuPicture( SDL_GPUCommandBuffer *cmd, const SDL_Rect *area )
 {
+	SDL_Rect all = { 0, 0, static_cast<int>(pictureWidth), static_cast<int>(pictureHeight) };
+	DrawPanels( device, cmd, picture, area ? *area : all );
 	if (FrameOn())
 		FrameFinish( device, cmd, screen );
 }

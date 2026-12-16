@@ -54,6 +54,11 @@ void GamepadUse( bool use )
 }
 
 #ifdef USE_SDL3
+bool GamepadConnected()
+{
+	return pad != NULL;
+}
+
 GamepadMake GamepadButtons()
 {
 	switch( pad ? SDL_GetGamepadType( pad ) : SDL_GAMEPAD_TYPE_UNKNOWN )

@@ -565,6 +565,14 @@ void ClassicGpuShow( void )
 		DrawRange( cmd, pass, flat, draws.size(), false );
 		SDL_EndGPURenderPass( pass );
 	}
-	FinishGpuPicture( cmd );
+	// In full screen on the Mac there are black bars round the picture (StuntCarRacer.cpp: ApplyScreenSize)
+	SDL_Rect area = { 0, 0, static_cast<int>(w), static_cast<int>(h) };
+	if (!draws.empty())
+	{
+		const GLint *v = draws.back().state.viewport;
+		SDL_Rect seen = { v[0], static_cast<int>(h) - v[1] - v[3], v[2], v[3] };
+		area = seen;
+	}
+	FinishGpuPicture( cmd, &area );
 	SDL_SubmitGPUCommandBuffer( cmd );
 }
