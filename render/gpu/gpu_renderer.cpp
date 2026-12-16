@@ -1716,8 +1716,8 @@ struct GpuRenderer : public IRenderer
 		}
 	}
 
-	// The text, as the classic shows it (StuntCarRacer.cpp: RenderText, HandleTrackMenu,
-	// HandleTrackPreview; the Linux positions, for DejaVu Sans), and the cockpit
+	// The text during a race, as the classic shows it (StuntCarRacer.cpp: RenderText; the Linux
+	// positions, for DejaVu Sans), and the cockpit
 	void BuildOverlay( const GameState &state )
 	{
 		textItemCount = 0;
@@ -1730,7 +1730,6 @@ struct GpuRenderer : public IRenderer
 		SetFontSize( statsFont, height * 15 / 480 );
 		SetFontSize( smallFont, static_cast<int>(15 * textScale) );
 		SetFontSize( largeFont, static_cast<int>(25 * textScale) );
-		float line = static_cast<float>(static_cast<int>(15 * textScale));		// the text helper's line spacing
 		char name[100];
 
 		// The frame stats (F5, --fps), as PlatformSwap draws them for OpenGL
@@ -1744,42 +1743,11 @@ struct GpuRenderer : public IRenderer
 			AddText( statsFont, x, static_cast<float>(statsFont.size), YELLOW, "%s", text );
 		}
 
-		float x = static_cast<float>(static_cast<int>((2 + (wide ? 10 : 0)) * textScale));
-		Narrow( state.race.track == NO_TRACK ? L"None" : GetTrackName( state.race.track ), name, sizeof(name) );
 		switch (state.race.mode)
 		{
 			case 0:		// TRACK_MENU
-			{
-				if (FrameOn())		// it has its own panels (GetFrameMenu)
-					break;
-				float y = static_cast<float>(static_cast<int>(15 * 8 * textScale));
-				AddText( smallFont, x, y, YELLOW, "Choose track :-" );
-				for (long i = 0; i < NUM_TRACKS; i++)
-				{
-					char track[100];
-					Narrow( GetTrackName( i ), track, sizeof(track) );
-					AddText( smallFont, x, y + line * (i + 1), YELLOW, "'%ld' -  %s", i + 1, track );
-				}
-				y = static_cast<float>(static_cast<int>(H - 15 * 8 * textScale));
-				AddText( smallFont, x, y, YELLOW, "Current track - %s.  Press 'S' to select, Escape to quit", name );
-				AddText( smallFont, x, y + line, YELLOW, "'L' to switch Super League On/Off" );
-				break;
-			}
 			case 1:		// TRACK_PREVIEW
-			{
-				if (FrameOn())
-					break;
-				float y = static_cast<float>(static_cast<int>(H - 15 * 9 * textScale));
-				AddText( smallFont, x, y, YELLOW, "Selected track - %s.  Press 'S' to start game", name );
-				AddText( smallFont, x, y + line, YELLOW, "'M' for track menu, Escape to quit" );
-				AddText( smallFont, x, y + 2 * line, YELLOW, "(Press F9 / F10 for game speed, F12 for classic)" );
-				y = static_cast<float>(static_cast<int>(H - 15 * 6 * textScale));
-				AddText( smallFont, x, y, YELLOW, "Keyboard controls during game :-" );
-				AddText( smallFont, x, y + line, YELLOW, "  Arrow left = Steer left, Arrow right = Steer right, Space = Accelerate, Arrow Down = Brake" );
-				AddText( smallFont, x, y + 2 * line, YELLOW, "  R = Point car in opposite direction, P = Pause, O = Unpause" );
-				AddText( smallFont, x, y + 3 * line, YELLOW, "  M = Back to track menu, Escape = Quit" );
-				break;
-			}
+				break;		// they have panels (render/gpu/panels.h)
 			default:	// GAME_IN_PROGRESS, GAME_OVER
 			{
 				float centre = static_cast<float>(static_cast<int>((250 + (wide ? 80 : 0)) * textScale));
@@ -1817,15 +1785,7 @@ struct GpuRenderer : public IRenderer
 					if ((now - endTime) > 6.0)
 						gameOver = true;
 					double since = now - endTime;
-					if (gameOver && FrameOn())
-						;		// it has its own panel (GetFrameMenu)
-					else if (gameOver)
-					{
-						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 13 * textScale)), WHITE, "GAME OVER" );
-						AddText( largeFont, static_cast<float>(static_cast<int>((132 + (wide ? 80 : 0)) * textScale)),
-								 static_cast<float>(static_cast<int>(H - 25 * 11 * textScale)), WHITE, "Press 'M' for track menu" );
-					}
-					else
+					if (!gameOver)		// GAME OVER has a panel
 					{
 						int colour = (since - static_cast<long>(since)) < 0.5 ? WHITE : BLACK;
 						AddText( largeFont, centre, static_cast<float>(static_cast<int>(H - 25 * 12 * textScale)), colour,

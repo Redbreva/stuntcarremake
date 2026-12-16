@@ -181,6 +181,10 @@ sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
 the Windows or web builds. F5 shows the frame rate.
 
+In these builds the track menu, the track preview and GAME OVER are panels with
+the keys on them, over the hi-res and the classic picture. With a gamepad
+connected they show its buttons, with the PlayStation symbols on one of those.
+
 On Linux:
 
 ```sh

@@ -60,20 +60,6 @@ void GetFrameKeys( FrameKey keys[12] );
 void FrameKeyPressed( int key );	// 1 to 12
 bool FrameControlsShown( void );	// the controls page, in place of the picture
 
-// The track menu, the track preview and the end of the game: panels over the picture, in place of the game's own text
-struct FrameMenu
-{
-	enum Page { NONE, TRACKS, PREVIEW, GAME_ENDED } page;
-	char tracks[8][32];			// the names
-	int track;					// the one chosen, 0 to 7, or -1
-	bool superLeague;
-	bool joystick;				// F8: show the gamepad's buttons
-	bool canSwitch;				// F12 changes between classic and hi-res
-	const char *result;			// how the race ended, for GAME_ENDED
-};
-
-void GetFrameMenu( FrameMenu *menu );
-
 #else
 
 #define FrameOn() (false)

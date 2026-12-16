@@ -20,6 +20,8 @@ DWORD GamepadInput();
 void GamepadUse( bool use );
 
 #ifdef USE_SDL3
+bool GamepadConnected();
+
 // Which names the gamepad's buttons have. GAMEPAD_XBOX for any other make too, or if there's none.
 enum GamepadMake { GAMEPAD_XBOX, GAMEPAD_PS3, GAMEPAD_PS4, GAMEPAD_PS5 };
 GamepadMake GamepadButtons();
