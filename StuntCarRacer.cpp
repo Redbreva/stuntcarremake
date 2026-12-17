@@ -54,6 +54,9 @@
 #include "audio/IAudio.h"
 #endif
 #include "core/replay.h"
+#ifndef linux
+#include "XBOXController.h"
+#endif
 
 #ifdef linux
 #include <unistd.h>
@@ -1056,6 +1059,8 @@ static float lastFrame = 0.0f;
 	if (lastFrame < FPSMAX)
 		return;
 	lastFrame -= FPSMAX;
+
+	XInputMenus();
 #endif
 	bFrameMoved = FALSE;
 //	VALUE3 = frameGap;
