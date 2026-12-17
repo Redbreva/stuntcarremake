@@ -177,6 +177,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	SDL_GetWindowSize(window, &screenW, &screenH);
 	SDL_SetWindowTitle(window, title);
 #endif
+#ifndef __APPLE__	// on a Mac it would replace the app's own icon in the Dock while the game runs
 	{
 		// icon...
 		int x,y,n;
@@ -199,6 +200,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 			free(img);
 		}
 	}
+#endif
 #ifndef USE_SDL2
 	screen = SDL_SetVideoMode( screenW, screenH, 32, flags );
     if ( screen == NULL ) {

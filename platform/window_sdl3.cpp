@@ -165,7 +165,8 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	}
 	SDL_GetWindowSize( window, &screenW, &screenH );
 
-	// icon
+	// icon. Not on a Mac: it would replace the app's own icon in the Dock while the game runs
+#ifndef __APPLE__
 	int x, y, n;
 	unsigned char *img = stbi_load( "Bitmap/icon.png", &x, &y, &n, STBI_rgb_alpha );
 	if( img ) {
@@ -176,6 +177,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 		}
 		free( img );
 	}
+#endif
 
 	lastWidth = screenW;
 	lastHeight = screenH;
