@@ -2,7 +2,6 @@
 
 #include "StuntCarRacer.h"
 #include "Car_Behaviour.h"
-#include "Track.h"
 #include "platform/input.h"
 #include "platform/window.h"
 #include "platform/gamepad.h"
@@ -11,7 +10,6 @@
 
 // Game variables the gamepad and the window need
 extern GameModeType GameMode;
-extern long TrackID;
 extern bool bPaused;
 extern int wideScreen;
 
@@ -33,7 +31,7 @@ bool process_events()
 	while( SDL_PollEvent( &event ) ) {
 #ifdef USE_SDL2
 		if( !ReplayKeepEvent( event ) ) continue;
-		GamepadEvent( event, GameMode, TrackID, bPaused );
+		GamepadEvent( event, GameMode, bPaused );
 #endif
 #ifdef USE_GPU
 		if( FrameEvent( event ) ) continue;		// the function-key strip's
@@ -69,8 +67,9 @@ bool process_events()
 #else
 			bool repeat = false;	// SDL 1.2 doesn't say
 #endif
-			if( !GameKeyDown( key, repeat ) )
-				return false;
+			if( (key == SDLK_RETURN || key == SDLK_KP_ENTER) && (KeyMod( event ) & KMOD_ALT) )
+				break;		// Alt+Enter is not for the menus
+			GameKeyDown( key, repeat );
 			break;
 		}
 		case SDL_KEYUP:

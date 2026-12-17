@@ -39,6 +39,7 @@
 #include "wavefunctions.h"
 #include "Atlas.h"
 #include "version.h"
+#include "menu.h"
 #include "render/smooth.h"
 #include "render/gpu/bbc_frame.h"
 #include "core/GameState.h"
@@ -50,6 +51,7 @@
 #include "platform/input.h"
 #include "platform/timing.h"
 #include "platform/frame_stats.h"
+#include "audio/IAudio.h"
 #endif
 #include "core/replay.h"
 
@@ -105,7 +107,10 @@ int g_screenHeight = BASE_HEIGHT;
 static long frameGap = DEFAULT_FRAME_GAP;
 #ifdef USE_GPU
 static bool hiResShown = false;				// the picture is the hi-res renderer's, not the classic one's
-static bool canSwitchRenderer = false;		// F12 changes between them
+static bool canSwitchRenderer = false;		// F12 changes between them, and between the sounds
+static bool switchRenderer = false;			// do it before the next picture
+static bool canSwitchSounds = false;
+static bool hiResSounds[2] = {false, true};	// the sounds that go with the classic picture and with the hi-res one
 #endif
 // The track menu, the track preview and GAME OVER are panels (render/gpu/panels.h) and not text
 static bool menuPanels = false;
@@ -119,7 +124,7 @@ static GameModeType viewpointMode = TRACK_MENU;	// the screen that the viewpoint
 static bool bSmoothPicture = FALSE;			// drawing between steps now, so FinishGameTick does the game logic
 static double smoothLabelEndTime = 0.0;		// when to stop showing whether it is on
 #endif
-static bool bReversePressed = FALSE;	// R key pressed (SDL), remembered until the next game step
+static bool bReversePressed = FALSE;	// R key pressed (SDL) or chosen from a menu, remembered until the next game step
 
 bool bShowStats = FALSE;
 bool bNewGame = FALSE;
@@ -321,7 +326,7 @@ static long InitialiseData( void )
 
 	CreateSinCosTable();
 
-	ConvertAmigaTrack(LITTLE_RAMP);
+	ConvertAmigaTrack(GetSetting(SETTING_TRACK) - 1);	// Little Ramp, or the last one raced on
 
 	// Seed the random-number generator with current time so that
 	// the numbers will be different every time we run
@@ -1248,6 +1253,284 @@ static float lastFrame = 0.0f;
 
 
 /*	======================================================================================= */
+/*	Functions:		SelectTrack, SwitchLeague, ShowTrackMenu, ShowTrackPreview,				*/
+/*					StartRace, RestartRace, PauseRace, ContinueRace, TurnCarRound, QuitGame	*/
+/*																							*/
+/*	Description:	Everything that the menus can do, from a menu row or an old key			*/
+/*	======================================================================================= */
+extern long opponentsID;
+
+bool SelectTrack( long track_number )
+	{
+	if (! ConvertAmigaTrack(track_number))
+		{
+#if defined(DEBUG) || defined(_DEBUG)
+		fprintf(out, "Failed to convert track %d\n", track_number);
+#endif
+		MessageBox(NULL, L"Failed to convert track", L"Error", MB_OK);	//temp
+		return false;
+		}
+
+	if (CreateTrackVertexBuffer(DXUTGetD3DDevice()) != S_OK)
+		{
+#if defined(DEBUG) || defined(_DEBUG)
+		fprintf(out, "Failed to create track vertex buffer %d\n", track_number);
+#endif
+		MessageBox(NULL, L"Failed to create track vertex buffer", L"Error", MB_OK);	//temp
+		return false;
+		}
+
+	return true;
+	}
+
+void SwitchLeague( void )
+	{
+	bSuperLeague = !bSuperLeague;
+	SetSetting(SETTING_SUPER_LEAGUE, bSuperLeague);
+	CreateCarVertexBuffer(DXUTGetD3DDevice());	// recreate car
+	if (TrackID != NO_TRACK) SelectTrack(TrackID);
+	}
+
+static void EndRace( void )
+	{
+	if (GameMode == TRACK_MENU)
+		return;
+
+	GameMode = TRACK_MENU;
+	bPaused = FALSE;
+
+	opponentsID = NO_OPPONENT;
+
+	// reset all animated objects
+	ResetDrawBridge();
+	}
+
+void ShowMainMenu( void )
+	{
+	EndRace();
+	OpenMenuPage(MENU_MAIN);
+	}
+
+void ShowTrackMenu( void )
+	{
+	EndRace();
+	OpenMenuPage(MENU_TRACKS);
+	}
+
+void ShowTrackPreview( void )
+	{
+	if (TrackID == NO_TRACK)
+		return;
+
+	SetSetting(SETTING_TRACK, TrackID + 1);
+
+	bNewGame = TRUE;	// Used here just to reset the opponent's car, which is then shown during the track preview
+	ResetPlayer();		// Also reset player to clear values if there was a previous game (CarBehaviour normally does this, but isn't called for track preview)
+	GameMode = TRACK_PREVIEW;
+	bPlayerPaused = bOpponentPaused = FALSE;
+	}
+
+void StartRace( void )
+	{
+	bNewGame = TRUE;
+	GameMode = GAME_IN_PROGRESS;
+	// initialise game data
+	ResetLapData(OPPONENT);
+	ResetLapData(PLAYER);
+	gameStartTime = DXUTGetTime();
+	gameEndTime = 0;
+	if(bSuperLeague) {
+		boostReserve = SuperBoost;
+		road_cushion_value = 1;
+		engine_power = 320;
+		boost_unit_value = 12;
+		opp_engine_power = 314;
+	} else {
+		boostReserve = StandardBoost;	// SuperBoost for super league
+		road_cushion_value = 0;
+		engine_power = 240;
+		boost_unit_value = 16;
+		opp_engine_power = 236;
+	}
+	boostUnit = 0;
+	bPaused = bPlayerPaused = bOpponentPaused = FALSE;
+	}
+
+// The same as going back to the track menu and starting from there
+void RestartRace( void )
+	{
+	ShowTrackMenu();
+	ShowTrackPreview();
+	StartRace();
+	}
+
+void PauseRace( void )
+	{
+	bPaused = TRUE;
+	}
+
+void ContinueRace( void )
+	{
+	bPaused = FALSE;
+	}
+
+void TurnCarRound( void )
+	{
+	bReversePressed = TRUE;
+	ContinueRace();
+	}
+
+void QuitGame( void )
+	{
+#ifdef linux
+	SDL_Event event;
+	memset( &event, 0, sizeof(event) );
+	event.type = SDL_QUIT;
+	SDL_PushEvent( &event );
+#else
+	PostMessage( DXUTGetHWND(), WM_CLOSE, 0, 0 );
+#endif
+	}
+
+
+/*	======================================================================================= */
+/*	Function:		IsSettingUsed, GetGameSetting, UseSetting, ChangeGameSetting				*/
+/*																							*/
+/*	Description:	Where the game keeps each setting										*/
+/*	======================================================================================= */
+
+bool IsSettingUsed( SettingType setting )
+	{
+#ifndef SMOOTH_DRAWING
+	if (setting == SETTING_SMOOTH) return false;
+#endif
+#ifdef USE_GPU
+	if (setting == SETTING_PICTURE) return canSwitchRenderer;
+	if (setting == SETTING_HIRES_PICTURE_SOUNDS) return canSwitchSounds && GetGameSetting(SETTING_PICTURE);
+	if (setting == SETTING_CLASSIC_PICTURE_SOUNDS) return canSwitchSounds && !GetGameSetting(SETTING_PICTURE);
+	// the hi-res picture is always smooth, and has only one countryside for each track
+	if ((setting == SETTING_SMOOTH) || (setting == SETTING_SCENERY)) return (GetGameSetting(SETTING_PICTURE) == 0);
+#else
+	if ((setting == SETTING_PICTURE) || (setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS)) return false;
+#endif
+#ifndef linux
+	if (setting == SETTING_VOLUME) return false;
+#endif
+	return true;
+	}
+
+long GetGameSetting( SettingType setting )
+	{
+	switch (setting)
+		{
+#ifdef SMOOTH_DRAWING
+		case SETTING_SMOOTH:	return bSmoothDrawing;
+#endif
+		case SETTING_WRECK:		return bWreckEndsRace;
+		case SETTING_CRANE:		return bCrane;
+		case SETTING_FAST_FALLS:	return bFastFalls;
+		case SETTING_SCENERY:	return GetSceneryType();
+#ifdef USE_GPU
+		case SETTING_PICTURE:	return hiResShown != switchRenderer;
+		case SETTING_HIRES_PICTURE_SOUNDS:		return hiResSounds[1];
+		case SETTING_CLASSIC_PICTURE_SOUNDS:	return hiResSounds[0];
+#endif
+		default:				return GetSetting(setting);
+		}
+	}
+
+#ifdef USE_GPU
+static void HearPictureSounds( void )
+	{
+	HearHiResAudio( hiResSounds[GetGameSetting(SETTING_PICTURE)] );
+	}
+#endif
+
+static void UseSetting( SettingType setting, long value )
+	{
+	switch (setting)
+		{
+#ifdef SMOOTH_DRAWING
+		case SETTING_SMOOTH:	bSmoothDrawing = (value != 0); break;
+#endif
+		case SETTING_WRECK:		bWreckEndsRace = (value != 0); break;
+		case SETTING_CRANE:		bCrane = (value != 0); break;
+		case SETTING_FAST_FALLS:	bFastFalls = (value != 0); break;
+		case SETTING_SCENERY:	SetSceneryType(value); break;
+#ifdef linux
+		case SETTING_VOLUME:	sound_set_level(value); break;
+#endif
+		case SETTING_SUPER_LEAGUE:	bSuperLeague = (value != 0); break;
+#ifdef USE_GPU
+		case SETTING_PICTURE:	switchRenderer = ((value != 0) != hiResShown); HearPictureSounds(); break;
+		case SETTING_HIRES_PICTURE_SOUNDS:		hiResSounds[1] = (value != 0); HearPictureSounds(); break;
+		case SETTING_CLASSIC_PICTURE_SOUNDS:	hiResSounds[0] = (value != 0); HearPictureSounds(); break;
+#endif
+		default:				break;
+		}
+	}
+
+void ChangeGameSetting( SettingType setting, long value )
+	{
+	SetSetting(setting, value);
+	UseSetting(setting, value);
+
+	if (((setting == SETTING_VOLUME) || (setting == SETTING_HIRES_PICTURE_SOUNDS) ||
+		 (setting == SETTING_CLASSIC_PICTURE_SOUNDS)) && HitCarSoundBuffer)
+		HitCarSoundBuffer->Play(0, 0, 0);	// to hear the difference
+	}
+
+// When the game starts. The picture and the sound aren't ready yet, so main sets theirs
+static void UseSavedSettings( void )
+	{
+	LoadSettings();
+	for (long i = 0; i < NUM_SETTINGS; i++)
+		if ((i != SETTING_VOLUME) && (i != SETTING_PICTURE) && (i != SETTING_HIRES_PICTURE_SOUNDS) &&
+			(i != SETTING_CLASSIC_PICTURE_SOUNDS)) UseSetting((SettingType)i, GetSetting((SettingType)i));
+	}
+
+
+/*	======================================================================================= */
+/*	Function:		DrawMenuRows															*/
+/*																							*/
+/*	Description:	Output the rows of the open menu page, with the bar's row in white		*/
+/*	======================================================================================= */
+
+// Text over the picture of a race has a black shadow
+static void DrawMenuText( CDXUTTextHelper &txtHelper, int x, int y, const WCHAR *text, const D3DXCOLOR &colour, int shadow )
+	{
+	if (shadow > 0)
+		{
+		txtHelper.SetForegroundColor( D3DXCOLOR( 0.0f, 0.0f, 0.0f, 1.0f ) );
+		txtHelper.SetInsertionPos( x + shadow, y + shadow );
+		txtHelper.DrawTextLine( text );
+		}
+	txtHelper.SetForegroundColor( colour );
+	txtHelper.SetInsertionPos( x, y );
+	txtHelper.DrawTextLine( text );
+	}
+
+static void DrawMenuRows( CDXUTTextHelper &txtHelper, int x, int y, int lineHeight, int shadow )
+	{
+	const D3DXCOLOR white( 1.0f, 1.0f, 1.0f, 1.0f ), yellow( 1.0f, 1.0f, 0.0f, 1.0f );
+	const long bar = GetMenuBar(), rows = GetMenuRows();
+	const int valueX = x + lineHeight * 15;		// beyond the longest text on the settings page
+	WCHAR text[MAX_MENU_TEXT];
+
+	for (long row = 0; row < rows; row++, y += lineHeight)
+		{
+		GetMenuText( row, text );
+		if (row == bar)
+			DrawMenuText( txtHelper, x, y, L">", white, shadow );
+		DrawMenuText( txtHelper, x + lineHeight, y, text, (row == bar) ? white : yellow, shadow );
+		if (GetMenuValue( row, text ))
+			DrawMenuText( txtHelper, valueX, y, text, (row == bar) ? white : yellow, shadow );
+		}
+	txtHelper.SetForegroundColor( yellow );
+	}
+
+
+/*	======================================================================================= */
 /*	Function:		HandleTrackMenu															*/
 /*																							*/
 /*	Description:	Output track menu text													*/
@@ -1264,71 +1547,64 @@ static float lastFrame = 0.0f;
 
 static void HandleTrackMenu( CDXUTTextHelper &txtHelper )
 	{
-	long i;
 	float textScale = GetTextScale();
-	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(15*8*textScale) );
-	txtHelper.DrawTextLine( L"Choose track :-" );
-
-	for (i = 0; i < NUM_TRACKS; i++)
-		{
-		txtHelper.DrawFormattedTextLine( L"'%d' -  " STRING, (i+1), GetTrackName(i) );
-		}
+	const int x = static_cast<int>((2+(wideScreen?10:0)) * textScale);
+	txtHelper.SetInsertionPos( x, static_cast<int>(15*7*textScale) );
+	const MenuPageType page = GetMenuPage();
+	txtHelper.DrawTextLine( (page == MENU_MAIN) ? L"Stunt Car Racer" : (page == MENU_SETTINGS) ? L"Settings :-" : L"Choose track :-" );
+	DrawMenuRows( txtHelper, x, static_cast<int>(15*8*textScale), static_cast<int>(15*textScale), 0 );
 
 	// output instructions
 	const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
-	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*8*textScale) );
-	txtHelper.DrawFormattedTextLine( L"Current track - " STRING L".  Press 'S' to select, Escape to quit", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
-	txtHelper.DrawTextLine( L"'L' to switch Super League On/Off");
+	txtHelper.SetInsertionPos( x, static_cast<int>(pd3dsdBackBuffer->Height-15*8*textScale) );
+	txtHelper.DrawFormattedTextLine( L"Current track - " STRING, (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
+	if (page == MENU_SETTINGS)
+		{
+		txtHelper.DrawTextLine( L"Up and down to move, left and right to change, Escape to go back" );
+		return;
+		}
+	if (page == MENU_MAIN)
+		txtHelper.DrawTextLine( L"Arrow keys to move, Enter or Space to choose" );
+	else
+		txtHelper.DrawTextLine( L"Arrow keys to move, Enter or Space to choose, Escape to go back" );
+	txtHelper.DrawTextLine( L"Or '1' to '8', then 'S' to select.  'L' to switch Super League On/Off" );
 
 	return;
 	}
 
 
-// The track menu's keys: game logic, done by FinishGameTick after drawing
+// The track menu's old keys: game logic, done by FinishGameTick after drawing
 static void TrackMenuKeys( void )
 	{
-	long track_number;
-	UINT firstMenuOption = FIRSTMENU, lastMenuOption = NUM_TRACKS + FIRSTMENU - 1;
+	const UINT firstMenuOption = FIRSTMENU, lastMenuOption = FIRSTMENU + NUM_TRACKS - 1;
 
-	if (((keyPress >= firstMenuOption) && (keyPress <= lastMenuOption)) || (keyPress == LEAGUEMENU))
+	// The keys for tracks are for the other pages
+	if ((GetMenuPage() == MENU_SETTINGS) || (GetMenuPage() == MENU_CONTROLS))
 		{
-		if(keyPress == LEAGUEMENU) {
-			bSuperLeague = !bSuperLeague;
-			track_number = TrackID;
-			CreateCarVertexBuffer(DXUTGetD3DDevice());	// recreate car
-		} else 
-			track_number = keyPress - firstMenuOption;	// start at 0
+		if (((keyPress >= firstMenuOption) && (keyPress <= lastMenuOption)) || (keyPress == LEAGUEMENU) || (keyPress == STARTMENU))
+			keyPress = '\0';
+		return;
+		}
 
-		if (! ConvertAmigaTrack(track_number))
-			{
-#if defined(DEBUG) || defined(_DEBUG)
-			fprintf(out, "Failed to convert track %d\n", track_number);
-#endif
-			MessageBox(NULL, L"Failed to convert track", L"Error", MB_OK);	//temp
+	if ((keyPress >= firstMenuOption) && (keyPress <= lastMenuOption))
+		{
+		if (! SelectTrack(keyPress - firstMenuOption))	// start at 0
 			return;
-			}
-
-		if (CreateTrackVertexBuffer(DXUTGetD3DDevice()) != S_OK)
-			{
-#if defined(DEBUG) || defined(_DEBUG)
-			fprintf(out, "Failed to create track vertex buffer %d\n", track_number);
-#endif
-			MessageBox(NULL, L"Failed to create track vertex buffer", L"Error", MB_OK);	//temp
-			return;
-			}
-
+		ShowTrackMenu();	// from the main menu
+		keyPress = '\0';
+		}
+	else if (keyPress == LEAGUEMENU)
+		{
+		SwitchLeague();
+		ShowTrackMenu();
 		keyPress = '\0';
 		}
 
 	if ((keyPress == STARTMENU) && (TrackID != NO_TRACK))
 		{
-		bNewGame = TRUE;	// Used here just to reset the opponent's car, which is then shown during the track preview
-		ResetPlayer();		// Also reset player to clear values if there was a previous game (CarBehaviour normally does this, but isn't called for track preview)
-        GameMode = TRACK_PREVIEW;
-		bPlayerPaused = bOpponentPaused = FALSE;
+		ShowTrackPreview();
 		keyPress = '\0';
 		}
-	
 
 	return;
 	}
@@ -1345,9 +1621,10 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	// output instructions
 	const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
 	float textScale = GetTextScale();
+	DrawMenuRows( txtHelper, static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(15*8*textScale), static_cast<int>(15*textScale), 0 );
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*9*textScale) );
 	txtHelper.DrawFormattedTextLine( L"Selected track - " STRING L".  Press 'S' to start game", (TrackID == NO_TRACK ? L"None" : GetTrackName(TrackID)));
-	txtHelper.DrawTextLine( L"'M' for track menu, Escape to quit");
+	txtHelper.DrawTextLine( L"'M' or Escape for track menu");
 	txtHelper.DrawTextLine( L"(Press F4 to change scenery, F9 / F10 for game speed)" );
 
 	txtHelper.SetInsertionPos( static_cast<int>((2+(wideScreen?10:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*6*textScale) );
@@ -1359,7 +1636,7 @@ static void HandleTrackPreview( CDXUTTextHelper &txtHelper )
 	txtHelper.DrawTextLine( L"  Arrow up = Accelerate, Arrow down = Brake, Space = Boost" );
 	#endif
 	txtHelper.DrawTextLine( L"  R = Point car in opposite direction, P = Pause, O = Unpause" );
-	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Quit" );
+	txtHelper.DrawTextLine( L"  M = Back to track menu, Escape = Pause menu" );
 
 	return;
 	}
@@ -1370,28 +1647,7 @@ static void TrackPreviewKeys( void )
 	{
 	if (keyPress == STARTMENU)
 		{
-		bNewGame = TRUE;
-        GameMode = GAME_IN_PROGRESS;
-		// initialise game data
-		ResetLapData(OPPONENT);
-		ResetLapData(PLAYER);
-		gameStartTime = DXUTGetTime();
-		gameEndTime = 0;
-		if(bSuperLeague) {
-			boostReserve = SuperBoost;
-			road_cushion_value = 1;
-			engine_power = 320;
-			boost_unit_value = 12;
-			opp_engine_power = 314;
-		} else {
-			boostReserve = StandardBoost;	// SuperBoost for super league
-			road_cushion_value = 0;
-			engine_power = 240;
-			boost_unit_value = 16;
-			opp_engine_power = 236;
-		}
-		boostUnit = 0;
-		bPlayerPaused = bOpponentPaused = FALSE;
+		StartRace();
 		keyPress = '\0';
 		}
 
@@ -1404,13 +1660,12 @@ static void TrackPreviewKeys( void )
 // efficient text rendering.  Also render text specific to GameMode.
 //--------------------------------------------------------------------------------------
 extern long new_damage;
-extern long opponentsID;
 extern WCHAR *opponentNames[];
 
 // Race finished text is shown for six seconds, then the game ends
 static void CheckRaceEnd( double currentTime )
 {
-	if (!raceFinished)
+	if (!raceFinished || bPaused)
 		return;
 
 	if (gameEndTime == 0.0)
@@ -1490,15 +1745,16 @@ void RenderText( double fTime )
 			// Show car speed, damage and race details
 			const D3DSURFACE_DESC *pd3dsdBackBuffer = DXUTGetBackBufferSurfaceDesc();
 			WCHAR lapText[3] = L"  ";
+			const bool menuOpen = (GetMenuPage() != MENU_NONE);	// its rows are where the messages are
 #ifdef SMOOTH_DRAWING
-			if (DXUTGetTime() < smoothLabelEndTime)
+			if ((DXUTGetTime() < smoothLabelEndTime) && !menuOpen)
 			{
 				txtHelper.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*18*textScale) );
 				txtHelper.DrawTextLine( bSmoothDrawing ? L"Smooth drawing: on" : L"Smooth drawing: off" );
 			}
 #endif
 			// Output opponent's name for four seconds at race start
-			if (((DXUTGetTime() - gameStartTime) < 4.0) && (opponentsID != NO_OPPONENT))
+			if (((DXUTGetTime() - gameStartTime) < 4.0) && (opponentsID != NO_OPPONENT) && !menuOpen)
 			{
 				txtHelper.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-15*20*textScale) );
 				txtHelper.DrawFormattedTextLine( L"Opponent: " STRING, opponentNames[opponentsID] );
@@ -1530,8 +1786,8 @@ void RenderText( double fTime )
 
 			txtHelper.End();
 
-			const long cranePrompt = raceFinished ? 0 : CranePrompt();
-			if (raceFinished || cranePrompt)
+			const long cranePrompt = (raceFinished || menuOpen) ? 0 : CranePrompt();
+			if (raceFinished || cranePrompt || menuOpen)
 			{
 #ifdef linux
 				static CDXUTTextHelper *pTextHelperLarge = NULL;
@@ -1574,19 +1830,15 @@ void RenderText( double fTime )
 					txtHelperLarge.SetForegroundColor( D3DXCOLOR( 1.0f, 1.0f, 1.0f, 1.0f ) );
 					txtHelperLarge.DrawTextLine( (cranePrompt == 1) ? L"DROP START" : L"PRESS BOOST" );
 				}
-				else if (gameOver && menuPanels)
+				else if (menuPanels && (gameOver || menuOpen))
 					;		// a panel says so
-				else if (gameOver)
+				else if (menuOpen)	// paused, or the game is over
 				{
-#ifdef 	linux
-					txtHelperLarge.SetInsertionPos( static_cast<int>((250+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*13*textScale) );
-					txtHelperLarge.DrawTextLine( L"GAME OVER" );
-					txtHelperLarge.SetInsertionPos( static_cast<int>((132+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*11*textScale) );
-					txtHelperLarge.DrawTextLine( L"Press 'M' for track menu" );
-#else
-					txtHelperLarge.SetInsertionPos( static_cast<int>((124+(wideScreen?80:0)) * textScale), static_cast<int>(pd3dsdBackBuffer->Height-25*12*textScale) );
-					txtHelperLarge.DrawTextLine( L"GAME OVER: Press 'M' for track menu" );
-#endif
+					const int x = static_cast<int>((215+(wideScreen?80:0)) * textScale), lineHeight = static_cast<int>(25*textScale);
+					const int shadow = static_cast<int>(textScale + 0.5f);
+					DrawMenuText( txtHelperLarge, x + lineHeight, static_cast<int>(pd3dsdBackBuffer->Height-25*14*textScale), (GameMode == GAME_OVER) ? L"GAME OVER" : L"PAUSED",
+								  D3DXCOLOR( 1.0f, 1.0f, 1.0f, 1.0f ), shadow );
+					DrawMenuRows( txtHelperLarge, x, static_cast<int>(pd3dsdBackBuffer->Height-25*12.5f*textScale), lineHeight, shadow );
 				}
 				else
 				{
@@ -1862,6 +2114,7 @@ static void FinishGameTick( double fTime )
 		break;
 	}
 	bMoveFlames = TRUE;
+	GetMenuPage();		// put the bar in its first place on a new page, also when nothing is drawn
 #ifdef linux
 	FrameStatsTick();
 #endif
@@ -1957,6 +2210,17 @@ HRESULT hr;
 LRESULT CALLBACK MsgProc( HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam, 
                           bool *pbNoFurtherProcessing, void *pUserContext )
 {
+	// Escape is a menu key (see KeyboardProc), but DXUT would quit
+	if ((uMsg == WM_KEYDOWN) && (wParam == VK_ESCAPE))
+	{
+		*pbNoFurtherProcessing = true;
+		return 0;
+	}
+
+	// No key releases arrive while another window has the keyboard
+	if (uMsg == WM_KILLFOCUS)
+		MenuKeysReleased();
+
 	// Handle window resizing to preserve aspect ratio
 	if (uMsg == WM_SIZING)
 	{
@@ -2022,6 +2286,7 @@ void CALLBACK KeyboardProc( UINT nChar, bool bKeyDown, bool bAltDown, void *pUse
 
         case VK_F4:
             NextSceneryType();
+            SetSetting(SETTING_SCENERY, GetSceneryType());
             break;
 
         case VK_F5:
@@ -2050,15 +2315,7 @@ void CALLBACK KeyboardProc( UINT nChar, bool bKeyDown, bool bAltDown, void *pUse
             break;
 #endif
 		case 'M':
-			if (GameMode != TRACK_MENU)
-			{
-				GameMode = TRACK_MENU;
-
-				opponentsID = NO_OPPONENT;
-
-				// reset all animated objects
-				ResetDrawBridge();
-			}
+			ShowTrackMenu();
             break;
 
 		case 'O':
@@ -2075,23 +2332,37 @@ void CALLBACK KeyboardProc( UINT nChar, bool bKeyDown, bool bAltDown, void *pUse
 
 		// controls for Car Behaviour, Player 1
         case VK_LEFT:
+            MenuKeyDown( nChar, MENU_LEFT );
             lastInput |= KEY_P1_LEFT;
             break;
 
         case VK_RIGHT:
+            MenuKeyDown( nChar, MENU_RIGHT );
             lastInput |= KEY_P1_RIGHT;
             break;
 
         case VK_SPACE:
-            lastInput |= KEY_P1_BOOST;
+            // no boost until it is pressed again, if it was for a menu
+            if (! MenuKeyDown( nChar, MENU_CHOOSE ))
+                lastInput |= KEY_P1_BOOST;
             break;
 
 		case VK_DOWN:
+            MenuKeyDown( nChar, MENU_DOWN );
             lastInput |= KEY_P1_BRAKE;
             break;
 
         case VK_UP:
+            MenuKeyDown( nChar, MENU_UP );
             lastInput |= KEY_P1_ACCEL;
+            break;
+
+		case VK_RETURN:
+			if (! bAltDown) MenuKeyDown( nChar, MENU_CHOOSE );
+            break;
+
+		case VK_ESCAPE:
+			MenuKeyDown( nChar, MENU_BACK );
             break;
         }
 
@@ -2110,6 +2381,7 @@ void CALLBACK KeyboardProc( UINT nChar, bool bKeyDown, bool bAltDown, void *pUse
 	else
 	{
 		keyPress = '\0';
+		MenuKeyUp( nChar );
         switch( nChar )
         {
 		// controls for Car Behaviour, Player 1
@@ -2202,6 +2474,7 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
     DXUTSetCallbackFrameMove( OnFrameMove );
    
     // Perform any application-level initialization here
+	UseSavedSettings();
 	if (!InitialiseData())
 	    return DXUTGetExitCode();
 
@@ -2252,7 +2525,6 @@ void OnWindowResized( int width, int height );
 static IRenderer *renderer = NULL;	// what draws the game: --renderer, "classic" by default
 #ifdef USE_GPU
 static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has been used
-static bool switchRenderer = false;	// F12 pressed: change before the next picture
 #endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
@@ -2260,8 +2532,8 @@ IDirect3DDevice9 pd3dDevice;
 
 // The game's side of platform/input.cpp's process_events()
 
-// A key pressed, after the French keyboard mapping. False when it quits the game.
-bool GameKeyDown( UINT key, bool repeat )
+// A key pressed, after the French keyboard mapping
+void GameKeyDown( UINT key, bool repeat )
 {
 	keyPress = key;
 	switch( keyPress ) {
@@ -2281,6 +2553,7 @@ bool GameKeyDown( UINT key, bool repeat )
 		if (hiResShown) break;	// it has only one countryside for each track
 #endif
 		NextSceneryType();
+		SetSetting(SETTING_SCENERY, GetSceneryType());
 		break;
 
 	case SDLK_F5:
@@ -2310,7 +2583,13 @@ bool GameKeyDown( UINT key, bool repeat )
 
 #ifdef USE_GPU
 	case SDLK_F12:
-		if (!repeat) switchRenderer = !switchRenderer;
+		if (!repeat && canSwitchRenderer)
+		{
+			// the sounds go with the picture
+			long hires = !GetGameSetting(SETTING_PICTURE);
+			SetSetting(SETTING_PICTURE, hires);
+			UseSetting(SETTING_PICTURE, hires);
+		}
 		break;
 #endif
 
@@ -2320,20 +2599,12 @@ bool GameKeyDown( UINT key, bool repeat )
 		break;
 #endif
 	case SDLK_m:
-		if (GameMode != TRACK_MENU)
-		{
-			GameMode = TRACK_MENU;
-
-			opponentsID = NO_OPPONENT;
-
-			// reset all animated objects
-			ResetDrawBridge();
-		}
+		ShowTrackMenu();
 		break;
 
 #ifdef SMOOTH_DRAWING
 	case SDLK_i:
-		bSmoothDrawing = !bSmoothDrawing;
+		ChangeGameSetting(SETTING_SMOOTH, !bSmoothDrawing);
 		smoothLabelEndTime = DXUTGetTime() + 2.0;
 		break;
 #endif
@@ -2359,49 +2630,78 @@ bool GameKeyDown( UINT key, bool repeat )
 
 	// controls for Car Behaviour, Player 1
 	case SDLK_LEFT:
+		MenuKeyDown( keyPress, MENU_LEFT );
 		lastInput |= KEY_P1_LEFT;
 		break;
 
 	case SDLK_RIGHT:
+		MenuKeyDown( keyPress, MENU_RIGHT );
 		lastInput |= KEY_P1_RIGHT;
 		break;
 
 #if defined(PANDORA) || defined(PYRA)
 	case SDLK_RCTRL:
-#else
-	case SDLK_SPACE:
-	case SDLK_RSHIFT:
-	case SDLK_LSHIFT:
-#endif
 		lastInput |= KEY_P1_BOOST;
 		break;
 
-#if defined(PANDORA) || defined(PYRA)
-	case SDLK_END:
-#else
+	case SDLK_SPACE:
+		MenuKeyDown( keyPress, MENU_CHOOSE );
+		break;
+
+	// the arrow keys are only for steering and the menus
+	case SDLK_UP:
+		MenuKeyDown( keyPress, MENU_UP );
+		break;
+
 	case SDLK_DOWN:
-#endif
+		MenuKeyDown( keyPress, MENU_DOWN );
+		break;
+
+	case SDLK_END:
 		lastInput |= KEY_P1_BRAKE;
 		break;
 
-#if defined(PANDORA) || defined(PYRA)
 	case SDLK_PAGEDOWN:
-#else
-	case SDLK_UP:
-#endif
 		lastInput |= KEY_P1_ACCEL;
+		break;
+#else
+	case SDLK_SPACE:
+		// no boost until it is pressed again, if it was for a menu
+		if (MenuKeyDown( keyPress, MENU_CHOOSE ))
+			break;
+		// fall through
+	case SDLK_RSHIFT:
+	case SDLK_LSHIFT:
+		lastInput |= KEY_P1_BOOST;
+		break;
+
+	case SDLK_DOWN:
+		MenuKeyDown( keyPress, MENU_DOWN );
+		lastInput |= KEY_P1_BRAKE;
+		break;
+
+	case SDLK_UP:
+		MenuKeyDown( keyPress, MENU_UP );
+		lastInput |= KEY_P1_ACCEL;
+		break;
+#endif
+
+	case SDLK_RETURN:
+	case SDLK_KP_ENTER:
+		MenuKeyDown( keyPress, MENU_CHOOSE );	// not Alt+Enter: see process_events
 		break;
 
 	case SDLK_ESCAPE:
-		return false;
+		MenuKeyDown( keyPress, MENU_BACK );
+		break;
 	}
-	return true;
 }
 
 // A key let go
 void GameKeyUp( UINT key )
 {
 	keyPress = 0;
+	MenuKeyUp( key );
 	switch( key ) {
 	// controls for Car Behaviour, Player 1
 	case SDLK_LEFT:
@@ -2496,19 +2796,54 @@ bool FrameControlsShown( void )
 	return controlsPage;
 }
 
+void FrameCloseControls( void )
+{
+	controlsPage = false;
+}
+
+static void CopyPanelText( char *to, size_t size, const WCHAR *from )
+{
+	if (snprintf( to, size, "%ls", from ) < 0)
+		to[0] = 0;
+}
+
 void GetPanelMenu( PanelMenu *menu )
 {
-	menu->page = (!menuPanels || FrameControlsShown()) ? PanelMenu::NONE : (GameMode == TRACK_MENU) ? PanelMenu::TRACKS :
-				 (GameMode == TRACK_PREVIEW) ? PanelMenu::PREVIEW : (GameMode == GAME_OVER) ? PanelMenu::GAME_ENDED :
-				 (!raceFinished && CranePrompt() == 2) ? PanelMenu::ON_CRANE : PanelMenu::NONE;
-	for (long i = 0; i < NUM_TRACKS; i++)
-		snprintf( menu->tracks[i], sizeof(menu->tracks[i]), "%ls", GetTrackName(i) );
-	menu->track = (TrackID == NO_TRACK) ? -1 : static_cast<int>(TrackID);
+	menu->page = PanelMenu::NONE;
+	if (menuPanels)
+		switch (GetMenuPage())
+		{
+		case MENU_MAIN:			menu->page = PanelMenu::MAIN; break;
+		case MENU_TRACKS:		menu->page = PanelMenu::TRACKS; break;
+		case MENU_SETTINGS:		menu->page = PanelMenu::SETTINGS; break;
+		case MENU_PREVIEW:		menu->page = PanelMenu::PREVIEW; break;
+		case MENU_PAUSED:		menu->page = PanelMenu::PAUSED; break;
+		case MENU_GAME_OVER:	menu->page = PanelMenu::GAME_ENDED; break;
+		case MENU_CONTROLS:		break;		// drawn by the frame
+		case MENU_NONE:
+			if (GameMode == GAME_IN_PROGRESS && !raceFinished && CranePrompt() == 2)
+				menu->page = PanelMenu::ON_CRANE;
+			break;
+		}
+	const long mostRows = sizeof(menu->rows) / sizeof(menu->rows[0]), rows = GetMenuRows();
+	menu->rowCount = static_cast<int>((rows < mostRows) ? rows : mostRows);
+	menu->bar = static_cast<int>(GetMenuBar());
+	for (int i = 0; i < menu->rowCount; i++)
+	{
+		MenuRowParts parts;
+		GetMenuRowParts( i, &parts );
+		CopyPanelText( menu->rows[i].key, sizeof(menu->rows[i].key), parts.key );
+		CopyPanelText( menu->rows[i].text, sizeof(menu->rows[i].text), parts.name );
+		CopyPanelText( menu->rows[i].value, sizeof(menu->rows[i].value), parts.value );
+	}
+	menu->track[0] = 0;
+	if (TrackID != NO_TRACK)
+		CopyPanelText( menu->track, sizeof(menu->track), GetTrackName(TrackID) );
 	menu->superLeague = bSuperLeague;
 	menu->joystick = FrameOn() ? useJoystick : GamepadConnected();
 	menu->canSwitch = canSwitchRenderer;
-	menu->scenery = !hiResShown;
-	menu->plainKeys = !FrameOn();		// with the strip, Escape does nothing, and F9 and F10 do other things
+	menu->scenery = IsSettingUsed(SETTING_SCENERY);
+	menu->plainKeys = !FrameOn();		// with the strip, F9 and F10 do other things
 	menu->result = carWrecked ? "WRECKED" : raceWon ? "RACE WON" : "RACE LOST";
 }
 
@@ -2524,25 +2859,31 @@ void GetFrameKeys( FrameKey keys[12] )
 	const FrameKeyState normal = FRAME_KEY_NORMAL, on = FRAME_KEY_ON, dim = FRAME_KEY_DIM;
 	bool racing = (GameMode == GAME_IN_PROGRESS), controls = FrameControlsShown();
 	bool haveTrack = (TrackID != NO_TRACK);
+	MenuPageType menu = GetMenuPageUnderControls();
 
 	switch (GameMode)
 	{
-	case TRACK_MENU:		keys[0] = MakeFrameKey( "SELECT", "", haveTrack ? normal : dim ); break;
+	case TRACK_MENU:
+		if (menu == MENU_MAIN)
+			keys[0] = MakeFrameKey( "PRACTICE", "", normal );
+		else
+			keys[0] = MakeFrameKey( "SELECT", "", ((menu == MENU_TRACKS) && haveTrack) ? normal : dim );
+		break;
 	case TRACK_PREVIEW:		keys[0] = MakeFrameKey( "PLAY", "", normal ); break;
 	case GAME_IN_PROGRESS:	keys[0] = MakeFrameKey( bPaused ? "RESUME" : "PLAYING", "", bPaused ? normal : on ); break;
-	default:				keys[0] = MakeFrameKey( "PLAY", "", dim ); break;
+	default:				keys[0] = MakeFrameKey( "AGAIN", "", normal ); break;
 	}
 	keys[1] = MakeFrameKey( "PAUSE", (racing && bPaused) ? "ON" : "", !racing ? dim : bPaused ? on : normal );
 	keys[2] = MakeFrameKey( "SOUND", soundOn ? "ON" : "OFF", normal );
 	keys[3] = MakeFrameKey( "SCENERY", "", hiResShown ? dim : normal );
 	keys[4] = MakeFrameKey( "FPS", bShowStats ? "ON" : "OFF", bShowStats ? on : normal );
 	keys[5] = MakeFrameKey( "CONTROLS", "", controls ? on : ControlsAllowed() ? normal : dim );
-	keys[6] = MakeFrameKey( "LEAGUE", bSuperLeague ? "SUPER" : "STANDARD", ((GameMode == TRACK_MENU) && haveTrack) ? normal : dim );
+	keys[6] = MakeFrameKey( "LEAGUE", bSuperLeague ? "SUPER" : "STANDARD", ((menu == MENU_TRACKS) && haveTrack) ? normal : dim );
 	keys[7] = MakeFrameKey( "CONTROL", useJoystick ? "JOYSTICK" : "KEYS", ControlsAllowed() ? normal : dim );
 	snprintf( speed, sizeof(speed), "%ld%%", (DEFAULT_FRAME_GAP * 100 + frameGap / 2) / frameGap );
 	keys[8] = MakeFrameKey( "SPEED", speed, (frameGap == DEFAULT_FRAME_GAP) ? normal : on );
 	keys[9] = MakeFrameKey( "FULLSCRN", "", PlatformIsFullscreen() ? on : normal );
-	keys[10] = MakeFrameKey( "TRACKS", "", (GameMode == TRACK_MENU) ? dim : normal );
+	keys[10] = MakeFrameKey( "TRACKS", "", (menu == MENU_TRACKS) ? dim : normal );
 	keys[11] = MakeFrameKey( "HI-RES", hiResShown ? "ON" : "OFF", !canSwitchRenderer ? dim : hiResShown ? on : normal );
 }
 
@@ -2550,13 +2891,16 @@ void FrameKeyPressed( int key )
 {
 	switch (key)
 	{
-	case 1:		// select the track, start the race, or go on with it
-		bPaused = FALSE;
-		if (GameMode != GAME_IN_PROGRESS)
-		{
-			controlsPage = false;
+	case 1:		// open the track menu, select the track, start the race, go on with it, or race again
+		FrameCloseControls();
+		if (GameMode == GAME_IN_PROGRESS)
+			ContinueRace();
+		else if (GameMode == GAME_OVER)
+			RestartRace();
+		else if (GetMenuPage() == MENU_MAIN)
+			ShowTrackMenu();
+		else
 			GameKeyDown( SDLK_s, false );
-		}
 		break;
 
 	case 2:
@@ -2712,8 +3056,8 @@ void em_main_loop()
 #endif
 
 #ifdef USE_GPU
-// F12: change between the classic and the hi-res picture, and their sounds. Nothing of the game
-// changes: they only draw and play it. The ones not in use are kept, so changing back is quick.
+// Change between the classic and the hi-res picture. Nothing of the game changes: they only draw it.
+// The one not in use is kept, so changing back is quick.
 static void SwitchRenderer( void )
 {
 	switchRenderer = false;
@@ -2732,7 +3076,6 @@ static void SwitchRenderer( void )
 	int width, height;
 	PictureSize( &width, &height );
 	renderer->Resize( width, height );	// the window may have changed since it was last shown
-	HearHiResAudio( hiResShown );
 }
 #endif
 
@@ -2882,6 +3225,25 @@ int main(int argc, const char** argv)
 
 	TTF_Init();
 
+	// before the command line, which is for this time only. A recording starts from the normal settings,
+	// so that it plays the same everywhere, and changes nothing that is saved
+	bool recorded = false;
+	for (int i=1; i<argc; i++)
+		if (!strcmp(argv[i], "--record") || !strcmp(argv[i], "--replay"))
+			recorded = true;
+#ifdef USE_GPU
+#ifdef STUNT_DEFAULT_RENDERER
+	SetNormalSetting(SETTING_PICTURE, !strcmp(STUNT_DEFAULT_RENDERER, "hires"));
+#endif
+#ifdef STUNT_DEFAULT_AUDIO
+	SetNormalSetting(GetSetting(SETTING_PICTURE) ? SETTING_HIRES_PICTURE_SOUNDS : SETTING_CLASSIC_PICTURE_SOUNDS, !strcmp(STUNT_DEFAULT_AUDIO, "hires"));
+#endif
+#endif
+	if (recorded)
+		bWreckEndsRace = bFastFalls = bCrane = true;	// the normal ones in this edition, unless --classic-rules
+	else
+		UseSavedSettings();
+
 	// crude command line parameter reading
 	int nomsaa = 0;
 	int fullscreen = 0;
@@ -2897,16 +3259,20 @@ int main(int argc, const char** argv)
 #else
 	const char *rendererName = "classic";
 #endif
+#ifdef USE_GPU
+	rendererName = GetSetting(SETTING_PICTURE) ? "hires" : "classic";
+#endif
 	const char *audioName = NULL;
 	bool modelViewer = false;
 #ifdef USE_GPU
 	bool frame = true;
 #endif
 
-	bWreckEndsRace = bFastFalls = bCrane = true;		// in this edition, unless --classic-rules
 	for (int i=1; i<argc; i++) {
 		if(!strcmp(argv[i], "--wreck"))
 			bWreckEndsRace = true;
+		else if(!strcmp(argv[i], "--crane"))
+			bCrane = true;
 		else if(!strcmp(argv[i], "--classic-rules"))
 			bWreckEndsRace = bFastFalls = bCrane = false;
 		else if(!strcmp(argv[i], "-f"))
@@ -2997,7 +3363,7 @@ int main(int argc, const char** argv)
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--renderer=<name>\tWhat draws the game: classic, hires (F12 changes between them),\n");
 		printf("\t\t\t\tclassic-gl (always with OpenGL) or stub\n");
-		printf("\t--no-frame\t\tWithout the function-key strip (Escape quits)\n");
+		printf("\t--no-frame\t\tWithout the function-key strip\n");
 		printf("\t--model-viewer\t\tThe hi-res car on a turntable (F8 loads Models/*.glb again)\n");
 		printf("\t--fps\t\t\tShow the frame rate and the screen's refresh rate (F5)\n");
 		printf("\t--display <n>\t\tOpen on screen n (1 = the main screen)\n");
@@ -3008,7 +3374,9 @@ int main(int argc, const char** argv)
 		printf("\t--checksums <file>\tWrite a checksum of the game state for each tick\n");
 		printf("\t--expect <file>\t\tCompare with a checksums file; exit code 1 if different\n");
 		printf("\t--dump <file>\t\tWrite the game variables for each tick\n");
-		printf("\t--classic-rules\t\tNo crane, damage never wrecks the car, and it falls slowly from high tracks\n");
+		printf("\t--classic-rules\t\tNo crane, damage never wrecks the car, and it falls slowly from high tracks,\n");
+		printf("\t\t\t\twhatever the settings say\n");
+		printf("\t--wreck, --crane\tThese two, even if the settings have them off\n");
 		printf("\t-w|--width <pixels>\tSet window width (e.g., 640, 800, 1280)\n");
 		printf("\t-h|--height <pixels>\tSet window height (e.g., 480, 600, 720)\n");
 		printf("\t-s|--scale <factor>\tSet scale factor (e.g., 1.0, 1.5, 2.0)\n");
@@ -3078,15 +3446,21 @@ int main(int argc, const char** argv)
 	// Disable texture mapping by default (only DrawTrack() enables it)
 	pd3dDevice.SetTextureStageState( 0, D3DTSS_COLOROP, D3DTOP_DISABLE );
 
+#ifdef USE_GPU
+	hiResSounds[0] = (GetSetting(SETTING_CLASSIC_PICTURE_SOUNDS) != 0);
+	hiResSounds[1] = (GetSetting(SETTING_HIRES_PICTURE_SOUNDS) != 0);
+	if (!audioName) audioName = hiResSounds[hiResShown] ? "hires" : "classic";
+	canSwitchSounds = canSwitchRenderer && (!strcmp(audioName, "hires") || !strcmp(audioName, "classic"));
+	if (canSwitchSounds) hiResSounds[hiResShown] = !strcmp(audioName, "hires");
+#endif
 #ifdef STUNT_DEFAULT_AUDIO
 	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
 #else
 	if (!audioName) audioName = "classic";
 #endif
 #ifdef USE_GPU
-	// F12 changes the sounds with the picture, if they go together to begin with
-	if (canSwitchRenderer && !strcmp(audioName, hiResShown ? "hires" : "classic"))
-		audio = CreateBothAudio( hiResShown );
+	if (canSwitchSounds)
+		audio = CreateBothAudio( hiResSounds[hiResShown] );
 	else
 #endif
 	audio = CreateAudio( audioName );
@@ -3096,6 +3470,8 @@ int main(int argc, const char** argv)
 	}
 	audio->Create();
 	SetGameAudio( audio );
+	if (GetSetting(SETTING_VOLUME) != GetSettingMaximum(SETTING_VOLUME))
+		sound_set_level(GetSetting(SETTING_VOLUME));
 
 
 	renderer->Create();

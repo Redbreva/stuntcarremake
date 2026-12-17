@@ -36,7 +36,7 @@ void FrameTurnOn( void );		// before the window is opened
 // The size of the picture in a window of this size, in pixels
 void FramePictureSize( int *width, int *height );
 
-// An event for the frame: a function key (not with Shift), Escape, or the mouse on the strip. True if
+// An event for the frame: a function key (not with Shift), or the mouse on the strip. True if
 // it was one, and the game should not have it.
 bool FrameEvent( const SDL_Event &event );
 
@@ -59,6 +59,7 @@ struct FrameKey
 void GetFrameKeys( FrameKey keys[12] );
 void FrameKeyPressed( int key );	// 1 to 12
 bool FrameControlsShown( void );	// the controls page, in place of the picture
+void FrameCloseControls( void );
 
 #else
 

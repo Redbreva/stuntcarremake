@@ -3,7 +3,7 @@
 
 #include "StuntCarRacer.h"
 #include "Car_Behaviour.h"
-#include "Track.h"
+#include "menu.h"
 #include "platform/gamepad.h"
 #include "core/replay.h"
 
@@ -11,8 +11,15 @@
 #define STICK_DEADZONE		(7849)
 #define TRIGGER_THRESHOLD	(30*128)
 
+// How far to push the left stick to move in a menu, and how far it must come back first to move again
+#define STICK_MENU_PUSHED	(20000)
+#define STICK_MENU_RELEASED	(10000)
+
 static SDL_GameController *pad = NULL;
 static bool usePad = true;
+
+// Buttons pressed for a menu don't drive the car until they are pressed again
+static bool menuUsed[SDL_CONTROLLER_BUTTON_MAX];
 
 void GamepadInit()
 {
@@ -71,30 +78,45 @@ GamepadMake GamepadButtons()
 }
 #endif
 
-static void MenuButton( int button, GameModeType gameMode, long trackID, bool paused )
+// The menus are worked directly, not with keys, so a recording needs to know
+static bool PadMenu( MenuActionType action )
+{
+	bool used = usePad && MenuAction( action );
+	if( used )
+		ReplayMenu( action );
+	return used;
+}
+
+static void MenuButton( int button, GameModeType gameMode, bool paused )
 {
 	if( !usePad )
 		return;
 	switch( button )
 	{
 	case SDL_CONTROLLER_BUTTON_A:
-		// select track, start game, or leave a finished game (boost while driving)
-		if( gameMode == TRACK_MENU || gameMode == TRACK_PREVIEW )
-			PressKey( SDLK_s );
-		else if( gameMode == GAME_OVER )
-			PressKey( SDLK_m );
+		// boost while driving
+		menuUsed[button] = PadMenu( MENU_CHOOSE );
+		break;
+
+	case SDL_CONTROLLER_BUTTON_B:
+		// brake while driving
+		menuUsed[button] = PadMenu( MENU_BACK );
 		break;
 
 	case SDL_CONTROLLER_BUTTON_DPAD_UP:
-	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-		if( gameMode == TRACK_MENU )
-			PressKey( SDLK_1 + (trackID + NUM_TRACKS - 1) % NUM_TRACKS );
+		PadMenu( MENU_UP );
 		break;
 
 	case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+		PadMenu( MENU_DOWN );
+		break;
+
+	case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+		PadMenu( MENU_LEFT );
+		break;
+
 	case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-		if( gameMode == TRACK_MENU )
-			PressKey( SDLK_1 + (trackID + 1) % NUM_TRACKS );
+		PadMenu( MENU_RIGHT );
 		break;
 
 	case SDL_CONTROLLER_BUTTON_START:
@@ -113,8 +135,34 @@ static void MenuButton( int button, GameModeType gameMode, long trackID, bool pa
 	}
 }
 
-void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, bool paused )
+// One push of the stick moves once. It is followed while driving too, so that a menu
+// that opens with the stick held doesn't move
+static void MenuStick( int value, MenuActionType negative, MenuActionType positive, int *pushed )
 {
+	if( abs( value ) < STICK_MENU_RELEASED )
+		*pushed = 0;
+
+	int direction = (value < -STICK_MENU_PUSHED) ? -1 : (value > STICK_MENU_PUSHED) ? 1 : 0;
+	if( direction && direction != *pushed )
+	{
+		*pushed = direction;
+		PadMenu( (direction < 0) ? negative : positive );
+	}
+}
+
+static bool ThisPad( SDL_JoystickID id )
+{
+#ifdef USE_SDL3
+	return pad && id == SDL_GetGamepadID( pad );
+#else
+	return pad && id == SDL_JoystickInstanceID( SDL_GameControllerGetJoystick( pad ) );
+#endif
+}
+
+void GamepadEvent( const SDL_Event &event, GameModeType gameMode, bool paused )
+{
+	static int pushedX = 0, pushedY = 0;
+
 	switch( event.type )
 	{
 #ifdef USE_SDL3
@@ -128,6 +176,8 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 		{
 			SDL_CloseGamepad( pad );
 			pad = NULL;
+			memset( menuUsed, 0, sizeof(menuUsed) );
+			pushedX = pushedY = 0;
 			// use another pad if there is one
 			int count = 0;
 			SDL_JoystickID *pads = SDL_GetGamepads( &count );
@@ -138,7 +188,21 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 		break;
 
 	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-		MenuButton( event.gbutton.button, gameMode, trackID, paused );
+		MenuButton( event.gbutton.button, gameMode, paused );
+		break;
+
+	case SDL_EVENT_GAMEPAD_BUTTON_UP:
+		if( event.gbutton.button < SDL_CONTROLLER_BUTTON_MAX )
+			menuUsed[event.gbutton.button] = false;
+		break;
+
+	case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+		if( !ThisPad( event.gaxis.which ) )
+			break;
+		if( event.gaxis.axis == SDL_CONTROLLER_AXIS_LEFTX )
+			MenuStick( event.gaxis.value, MENU_LEFT, MENU_RIGHT, &pushedX );
+		else if( event.gaxis.axis == SDL_CONTROLLER_AXIS_LEFTY )
+			MenuStick( event.gaxis.value, MENU_UP, MENU_DOWN, &pushedY );
 		break;
 #else
 	case SDL_CONTROLLERDEVICEADDED:
@@ -147,10 +211,12 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 		break;
 
 	case SDL_CONTROLLERDEVICEREMOVED:
-		if( pad && event.cdevice.which == SDL_JoystickInstanceID( SDL_GameControllerGetJoystick( pad ) ) )
+		if( ThisPad( event.cdevice.which ) )
 		{
 			SDL_GameControllerClose( pad );
 			pad = NULL;
+			memset( menuUsed, 0, sizeof(menuUsed) );
+			pushedX = pushedY = 0;
 			// use another pad if there is one
 			for( int i = 0; i < SDL_NumJoysticks() && !pad; i++ )
 				if( SDL_IsGameController( i ) )
@@ -159,7 +225,21 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, long trackID, 
 		break;
 
 	case SDL_CONTROLLERBUTTONDOWN:
-		MenuButton( event.cbutton.button, gameMode, trackID, paused );
+		MenuButton( event.cbutton.button, gameMode, paused );
+		break;
+
+	case SDL_CONTROLLERBUTTONUP:
+		if( event.cbutton.button < SDL_CONTROLLER_BUTTON_MAX )
+			menuUsed[event.cbutton.button] = false;
+		break;
+
+	case SDL_CONTROLLERAXISMOTION:
+		if( !ThisPad( event.caxis.which ) )
+			break;
+		if( event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX )
+			MenuStick( event.caxis.value, MENU_LEFT, MENU_RIGHT, &pushedX );
+		else if( event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY )
+			MenuStick( event.caxis.value, MENU_UP, MENU_DOWN, &pushedY );
 		break;
 #endif
 	}
@@ -180,10 +260,10 @@ static DWORD LiveGamepadInput()
 	if( SDL_GameControllerGetAxis( pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT ) > TRIGGER_THRESHOLD )
 		input |= KEY_P1_ACCEL;
 
-	if( Button( SDL_CONTROLLER_BUTTON_A ) )
+	if( Button( SDL_CONTROLLER_BUTTON_A ) && !menuUsed[SDL_CONTROLLER_BUTTON_A] )
 		input |= KEY_P1_BOOST;
 
-	if( Button( SDL_CONTROLLER_BUTTON_B ) ||
+	if( (Button( SDL_CONTROLLER_BUTTON_B ) && !menuUsed[SDL_CONTROLLER_BUTTON_B]) ||
 		SDL_GameControllerGetAxis( pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT ) > TRIGGER_THRESHOLD )
 	{
 		input |= KEY_P1_BRAKE;

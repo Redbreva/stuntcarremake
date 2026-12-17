@@ -142,11 +142,13 @@ void DrawPage( SDL_Surface *to, const char *control )
 		{ "Turn the car round",		"R",						PadName( PAD_TURN ),		"" },
 		{ "", "", "", "" },
 		{ "GAME",					"",							"",							"" },
-		{ "Choose a track",			"1 to 8",					"*D-PAD",					"" },
-		{ "Select, then start",		"F1 or S",					PadName( PAD_BOOST ),		"" },
-		{ "Pause and resume",		"F2, or P and O",			PadName( PAD_PAUSE ),		"" },
+		{ "Move in the menus",		"Arrow keys",				"*LEFT STICK",				"*D-PAD" },
+		{ "Choose",					"Return or Space",			PadName( PAD_BOOST ),		"" },
+		{ "Back",					"Esc",						PadName( PAD_BRAKE ),		"" },
+		{ "Choose a track",			"1 to 8",					"",							"" },
+		{ "Select, then start",		"F1 or S",					"",							"" },
+		{ "Pause and resume",		"Esc or F2",				PadName( PAD_PAUSE ),		"" },
 		{ "Back to the tracks",		"F11 or M",					PadName( PAD_TRACKS ),		"" },
-		{ "Smooth classic picture",	"I",						"",							"" },
 #ifdef __APPLE__
 		{ "Full screen",			"F10 or Cmd+Return",		"",							"" },
 		{ "Quit",					"Cmd+Q, or close the window", "",						"" },
@@ -155,7 +157,7 @@ void DrawPage( SDL_Surface *to, const char *control )
 		{ "Quit",					"Close the window",			"",							"" },
 #endif
 	};
-	float s = layout.scale, middle = to->w / 2.0f, y = 118 * s;
+	float s = layout.scale, middle = to->w / 2.0f, y = 112 * s;
 	Fill( to, 0, 0, static_cast<float>(to->w), static_cast<float>(to->h), 0, 0x000000 );
 	Text( to, "CONTROLS", middle, 62 * s, 34 * s, 0.5f, 0xFFD83C );
 	Fill( to, 96 * s, 80 * s, to->w - 192 * s, 2 * s, 0, 0xBA2416 );
@@ -172,11 +174,11 @@ void DrawPage( SDL_Surface *to, const char *control )
 			if (lines[i][3][0])
 				DrawKey( to, s, lines[i][3], next, y / s - 5.5f, 0.8f );
 		}
-		y += (lines[i][0][0] ? 28 : 14) * s;
+		y += (lines[i][0][0] ? 26 : 12) * s;
 	}
 	std::string now = std::string( "F8 CHOOSES KEYS OR JOYSTICK.  NOW: " ) + control;
-	Text( to, now.c_str(), middle, 560 * s, 15 * s, 0.5f, 0xFFF0B9 );
-	Text( to, "PRESS F6 TO GO BACK", middle, 588 * s, 15 * s, 0.5f, 0x50D0F0 );
+	Text( to, now.c_str(), middle, 566 * s, 15 * s, 0.5f, 0xFFF0B9 );
+	Text( to, "PRESS F6 OR ESC TO GO BACK", middle, 592 * s, 15 * s, 0.5f, 0x50D0F0 );
 }
 
 void Copy( SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *from, int width, int height, SDL_GPUTexture *screen, const Rect &r, bool first )
@@ -227,8 +229,6 @@ bool FrameEvent( const SDL_Event &event )
 	case SDL_EVENT_KEY_DOWN:
 	case SDL_EVENT_KEY_UP:
 	{
-		if (event.key.key == SDLK_ESCAPE)
-			return true;				// quit with the window's button or Cmd+Q
 		int key = FunctionKey( event.key.key );
 		if (!key || (event.key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_GUI)))
 			return false;				// with Shift, the function keys do what they did before the strip
