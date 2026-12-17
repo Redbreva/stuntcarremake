@@ -4,9 +4,11 @@ import json
 import math
 import os
 import struct
+import sys
 
 
-GLB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cockpit.glb")	# Models/cockpit.glb
+# Models/cockpit.glb, or Models/cockpit_green.glb with --green
+GLB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cockpit_green.glb" if "--green" in sys.argv else "cockpit.glb")
 
 VALID_PREFIXES = (
     "paint",

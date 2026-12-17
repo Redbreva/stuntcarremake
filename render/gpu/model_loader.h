@@ -20,6 +20,10 @@
 #define CAR_MODEL_FILE		"Models/car.glb"
 #define COCKPIT_MODEL_FILE	"Models/cockpit.glb"
 
+// The Mac edition's own car, the player's: the same in British Racing Green and yellow, number 44
+#define PLAYER_CAR_MODEL_FILE		"Models/car_green.glb"
+#define PLAYER_COCKPIT_MODEL_FILE	"Models/cockpit_green.glb"
+
 bool LoadCarModel( const char *path, CarModel &car, bool superLeague );
 bool LoadCockpitModel( const char *path, CockpitModel &cockpit, bool superLeague );
 
