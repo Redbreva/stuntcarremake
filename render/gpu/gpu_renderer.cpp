@@ -358,7 +358,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *modelPipeline;			// the detailed models (model.vert, model.frag)
 	SDL_GPUGraphicsPipeline *modelShadowPipeline;	// and their shadows
 	SDL_GPUGraphicsPipeline *flamePipeline;			// the boost's flames, added to what's behind (flame.frag)
-	Mesh carFlame, cockpitFlame;
+	Mesh cockpitFlame;
 	Mesh cockpitSteering, cockpitNeedle;
 	Mesh chain;								// one of the crane's (render/gpu/chain_model.cpp)
 	struct Chains
@@ -376,13 +376,21 @@ struct GpuRenderer : public IRenderer
 	Mesh damageLights;		// the strip of damage lights on the cockpit (BuildDamageLights)
 	CockpitModel cockpitModel;
 	bool cockpitBuiltSuperLeague;
+	bool cockpitInOwnColours;			// the player's own, number 44: the same in both leagues
 	FontLines dialFont, dialMidFont, dialSmallFont;	// the display's
 	int textLayer;									// where AddText's text goes
 	Uint32 screenSprites;							// sprites before this are on the screen, after it on the display
-	Mesh carBody, frontWheel, rearWheel;
-	CarModel carModel;
+	// A car as it's drawn (render/gpu/car_model.cpp). The player's is the Mac edition's own, number 44,
+	// in the same colours in both leagues; the opponent's has the league's
+	struct Car
+	{
+		Mesh body, frontWheel, rearWheel, flame;
+		CarModel model;
+	};
+	Car playerCar, opponentCar;
 	WheelSpin playerSpin, opponentSpin;
 	bool carBuiltSuperLeague;
+	bool playersLikeOpponents;					// the player's own car couldn't be loaded
 	long trackBuiltFor;							// race.track the track mesh is for, -2 if none
 	bool trackBuiltSuperLeague;
 	SDL_GPUSampler *sampler;
@@ -406,7 +414,7 @@ struct GpuRenderer : public IRenderer
 		groundPipeline( NULL ), solidPipeline( NULL ), trackPipeline( NULL ), shadowPipeline( NULL ), shadowFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		shadowNearMap( NULL ), shadowFarMap( NULL ), shadowCockpitMap( NULL ), shadowSampler( NULL ), depthFormat( SDL_GPU_TEXTUREFORMAT_D16_UNORM ),
 		sampleCount( SDL_GPU_SAMPLECOUNT_1 ), depthTexture( NULL ), msaaTexture( NULL ), targetWidth( 0 ), targetHeight( 0 ),
-		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
+		carBuiltSuperLeague( false ), playersLikeOpponents( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
 		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ),
@@ -416,9 +424,11 @@ struct GpuRenderer : public IRenderer
 		SDL_zero( noFont );
 		statsFont = smallFont = largeFont = noFont;
 		Mesh none = { NULL, 0 };
-		sky = ground = track = scenery = carBody = frontWheel = rearWheel = none;
+		sky = ground = track = scenery = none;
+		playerCar.body = playerCar.frontWheel = playerCar.rearWheel = playerCar.flame = none;
+		opponentCar.body = opponentCar.frontWheel = opponentCar.rearWheel = opponentCar.flame = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
-		carFlame = cockpitFlame = none;
+		cockpitFlame = none;
 		cockpitSteering = cockpitNeedle = chain = none;
 		SDL_zero( playerChains );
 		SDL_zero( opponentChains );
@@ -426,7 +436,7 @@ struct GpuRenderer : public IRenderer
 		steeringTime = 0;
 		blankTexture = instruments = instrumentsMsaa = instrumentsDepth = NULL;
 		cockpitBody = cockpitWheel = cockpitArms = damageLights = none;
-		cockpitBuiltSuperLeague = false;
+		cockpitBuiltSuperLeague = cockpitInOwnColours = false;
 		dialFont = dialMidFont = dialSmallFont = noFont;
 		textLayer = ON_SCREEN;
 		screenSprites = 0;
@@ -503,7 +513,9 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle, &chain };
+		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &playerCar.body, &playerCar.frontWheel, &playerCar.rearWheel, &playerCar.flame,
+						   &opponentCar.body, &opponentCar.frontWheel, &opponentCar.rearWheel, &opponentCar.flame,
+						   &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &cockpitFlame, &cockpitSteering, &cockpitNeedle, &chain };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -932,27 +944,42 @@ struct GpuRenderer : public IRenderer
 		mesh.vertices = 0;
 	}
 
-	// The detailed car (render/gpu/car_model.cpp): its body and its two sizes of wheel, both cars alike
-	void UpdateCar( bool superLeague )
+	// A car's body, its two sizes of wheel and its flames, from its model
+	void UploadCar( Car &car )
 	{
-		if (carBody.buffer && superLeague == carBuiltSuperLeague)
-			return;
-		ReleaseMesh( carBody );
-		ReleaseMesh( frontWheel );
-		ReleaseMesh( rearWheel );
+		ReleaseMesh( car.body );
+		ReleaseMesh( car.frontWheel );
+		ReleaseMesh( car.rearWheel );
+		ReleaseMesh( car.flame );
+		car.body = UploadVertices( car.model.body.data(), static_cast<Uint32>(car.model.body.size()), sizeof(ModelVertex) );
+		car.frontWheel = UploadVertices( car.model.frontWheel.data(), static_cast<Uint32>(car.model.frontWheel.size()), sizeof(ModelVertex) );
+		car.rearWheel = UploadVertices( car.model.rearWheel.data(), static_cast<Uint32>(car.model.rearWheel.size()), sizeof(ModelVertex) );
+		car.flame = UploadVertices( car.model.flame.data(), static_cast<Uint32>(car.model.flame.size()), sizeof(ModelVertex) );
+	}
+
+	// The two detailed cars. Without the player's own file, the player has one like the opponent's
+	void UpdateCars( bool superLeague )
+	{
+		const bool newLeague = superLeague != carBuiltSuperLeague;
+		if (!opponentCar.body.buffer || newLeague)
+		{
+			if (!LoadCarModel( CAR_MODEL_FILE, opponentCar.model, superLeague ))
+				BuildCarModel( opponentCar.model, superLeague );
+			UploadCar( opponentCar );
+		}
+		if (!playerCar.body.buffer || (newLeague && playersLikeOpponents))
+		{
+			playersLikeOpponents = !LoadCarModel( PLAYER_CAR_MODEL_FILE, playerCar.model, false );
+			if (playersLikeOpponents)
+				playerCar.model = opponentCar.model;
+			UploadCar( playerCar );
+		}
 		carBuiltSuperLeague = superLeague;
-		if (!LoadCarModel( CAR_MODEL_FILE, carModel, superLeague ))
-			BuildCarModel( carModel, superLeague );
-		carBody = UploadVertices( carModel.body.data(), static_cast<Uint32>(carModel.body.size()), sizeof(ModelVertex) );
-		frontWheel = UploadVertices( carModel.frontWheel.data(), static_cast<Uint32>(carModel.frontWheel.size()), sizeof(ModelVertex) );
-		rearWheel = UploadVertices( carModel.rearWheel.data(), static_cast<Uint32>(carModel.rearWheel.size()), sizeof(ModelVertex) );
-		ReleaseMesh( carFlame );
-		carFlame = UploadVertices( carModel.flame.data(), static_cast<Uint32>(carModel.flame.size()), sizeof(ModelVertex) );
 	}
 
 	// Where a car's wheels are, turned by how far it has rolled: the left ones mirrored, so their
 	// outsides face out
-	glm::mat4 WheelMatrix( const glm::mat4 &car, int w, float distance )
+	glm::mat4 WheelMatrix( const CarModel &carModel, const glm::mat4 &car, int w, float distance )
 	{
 		glm::mat4 m = glm::translate( car, carModel.wheelCentre[w] );
 		if (carModel.wheelCentre[w].x < 0.0f)
@@ -961,7 +988,7 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// How far a car has rolled since the last picture: along its own forward direction
-	void Roll( WheelSpin &spin, const glm::mat4 &car )
+	void Roll( WheelSpin &spin, const CarModel &carModel, const glm::mat4 &car )
 	{
 		glm::vec3 at = glm::vec3( car[3] );
 		glm::vec3 forward = glm::normalize( glm::mat3( car ) * glm::vec3( 0.0f, 0.0f, 1.0f ) );
@@ -1132,13 +1159,13 @@ struct GpuRenderer : public IRenderer
 		bool detailed;			// a detailed model (ModelVertex)
 	};
 
-	void AddCarCasters( Caster *casters, int &count, const glm::mat4 &car, float distance )
+	void AddCarCasters( Caster *casters, int &count, const Car &look, const glm::mat4 &car, float distance )
 	{
-		Caster body = { &carBody, car, true };
+		Caster body = { &look.body, car, true };
 		casters[count++] = body;
 		for (int w = 0; w < 4; w++)
 		{
-			Caster wheel = { w < 2 ? &frontWheel : &rearWheel, WheelMatrix( car, w, distance ), true };
+			Caster wheel = { w < 2 ? &look.frontWheel : &look.rearWheel, WheelMatrix( look.model, car, w, distance ), true };
 			casters[count++] = wheel;
 		}
 	}
@@ -1173,13 +1200,13 @@ struct GpuRenderer : public IRenderer
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
 	}
 
-	void DrawCar( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &car,
-				  float distance, const ModelParams &params )
+	void DrawCar( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const Car &look,
+				  const glm::mat4 &car, float distance, const ModelParams &params )
 	{
 		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
-		DrawModel( cmd, pass, carBody, viewProjection, car, NULL );
+		DrawModel( cmd, pass, look.body, viewProjection, car, NULL );
 		for (int w = 0; w < 4; w++)
-			DrawModel( cmd, pass, w < 2 ? frontWheel : rearWheel, viewProjection, WheelMatrix( car, w, distance ), NULL );
+			DrawModel( cmd, pass, w < 2 ? look.frontWheel : look.rearWheel, viewProjection, WheelMatrix( look.model, car, w, distance ), NULL );
 	}
 
 	// Is any of the box lo to hi inside what matrix sees? (No, if all its corners are beyond the same edge.)
@@ -1530,14 +1557,15 @@ struct GpuRenderer : public IRenderer
 	// The 3D cockpit (render/gpu/cockpit_model.cpp), for the league
 	void UpdateCockpit( bool superLeague )
 	{
-		if (cockpitBody.buffer && superLeague == cockpitBuiltSuperLeague)
+		if (cockpitBody.buffer && (cockpitInOwnColours || superLeague == cockpitBuiltSuperLeague))
 			return;
 		ReleaseMesh( cockpitBody );
 		ReleaseMesh( cockpitWheel );
 		ReleaseMesh( cockpitArms );
 		ReleaseMesh( damageLights );
 		cockpitBuiltSuperLeague = superLeague;
-		if (!LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
+		cockpitInOwnColours = LoadCockpitModel( PLAYER_COCKPIT_MODEL_FILE, cockpitModel, false );
+		if (!cockpitInOwnColours && !LoadCockpitModel( COCKPIT_MODEL_FILE, cockpitModel, superLeague ))
 			BuildCockpitModel( cockpitModel, superLeague );
 		cockpitBody = UploadVertices( cockpitModel.body.data(), static_cast<Uint32>(cockpitModel.body.size()), sizeof(ModelVertex) );
 		cockpitWheel = UploadVertices( cockpitModel.wheel.data(), static_cast<Uint32>(cockpitModel.wheel.size()), sizeof(ModelVertex) );
@@ -1906,14 +1934,15 @@ struct GpuRenderer : public IRenderer
 		ApplyGpuSwapInterval();
 		if (reloadModels)
 		{
-			// Releasing the bodies makes UpdateCar and UpdateCockpit load everything again
+			// Releasing the bodies makes UpdateCars and UpdateCockpit load everything again
 			printf( "Models: loading them again\n" );
-			ReleaseMesh( carBody );
+			ReleaseMesh( playerCar.body );
+			ReleaseMesh( opponentCar.body );
 			ReleaseMesh( cockpitBody );
 			reloadModels = false;
 		}
 		UpdateTrack( state );
-		UpdateCar( state.race.super_league );
+		UpdateCars( state.race.super_league );
 		UpdateCockpit( state.race.super_league );
 		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside && !modelViewer;
 		bool world = state.race.track >= 0 && !modelViewer;		// the track and the countryside
@@ -1940,8 +1969,8 @@ struct GpuRenderer : public IRenderer
 			textItemCount = 0;
 			spriteCount = 0;
 			float line = static_cast<float>(smallFont.size) * 1.4f;
-			AddText( smallFont, line, line, YELLOW, "Model viewer: F8 loads Models/car.glb and cockpit.glb again" );
-			AddText( smallFont, line, line * 2, YELLOW, "L: super league colours (on the track menu), Escape: quit" );
+			AddText( smallFont, line, line, YELLOW, "Model viewer: F8 loads Models/*.glb again" );
+			AddText( smallFont, line, line * 2, YELLOW, "L: the opponent's car in the super league (on the track menu), Escape: quit" );
 		}
 		screenSprites = spriteCount;
 		if (inCockpit)
@@ -1984,12 +2013,14 @@ struct GpuRenderer : public IRenderer
 		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
 		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
 		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
-		Roll( opponentSpin, opponentModel );
-		Roll( playerSpin, playerModel );
+		Roll( opponentSpin, opponentCar.model, opponentModel );
+		Roll( playerSpin, playerCar.model, playerModel );
+		// The model viewer shows the opponent's car too, in the super league's colours
+		const Car &playersLook = modelViewer && state.race.super_league ? opponentCar : playerCar;
 		if (showOpponent)
-			AddCarCasters( casters, casterCount, opponentModel, opponentSpin.distance );
+			AddCarCasters( casters, casterCount, opponentCar, opponentModel, opponentSpin.distance );
 		if (poses.racing)
-			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance );
+			AddCarCasters( casters, casterCount, playersLook, playerModel, playerSpin.distance );
 		const bool craneWorking = poses.racing && !modelViewer;
 		UpdateChains( opponentChains, craneWorking && showOpponent, state.opponent.on_chains );
 		UpdateChains( playerChains, craneWorking, state.player.on_chains );
@@ -2086,12 +2117,12 @@ struct GpuRenderer : public IRenderer
 			DrawSceneryTiles( pass, viewProjection );
 		}
 		if (showOpponent)
-			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
+			DrawCar( cmd, pass, viewProjection, opponentCar, opponentModel, opponentSpin.distance, params );
 		for (int i = opponentsChains; i < playersChains; i++)
 			DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 		if (poses.racing && (state.camera.outside || modelViewer))
 		{
-			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
+			DrawCar( cmd, pass, viewProjection, playersLook, playerModel, playerSpin.distance, params );
 			for (int i = playersChains; i < casterCount; i++)
 				DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 			if (state.player.boost_on && !modelViewer)
@@ -2099,7 +2130,7 @@ struct GpuRenderer : public IRenderer
 				ModelParams boost = params;
 				boost.state.z = 1.0f;
 				SDL_PushGPUFragmentUniformData( cmd, 1, &boost, sizeof(boost) );
-				DrawFlames( pass, cmd, carFlame, viewProjection, playerModel );
+				DrawFlames( pass, cmd, playerCar.flame, viewProjection, playerModel );
 			}
 		}
 

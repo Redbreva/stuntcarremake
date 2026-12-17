@@ -6,7 +6,8 @@ import struct
 import sys
 
 
-GLB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "car.glb")	# Models/car.glb
+# Models/car.glb, or Models/car_green.glb with --green
+GLB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "car_green.glb" if "--green" in sys.argv else "car.glb")
 
 VALID_PREFIXES = (
     "paint",

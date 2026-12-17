@@ -2,18 +2,41 @@
 
 import math
 import os
+import sys
 import bpy
 import bmesh
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from mathutils.interpolate import poly_3d_calc
 
 
 # Models/src holds this script and the .blend; the game's .glb goes in Models, the renders in Models/previews
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 MODELS_DIR = os.path.dirname(OUT_DIR)
 PREVIEW_DIR = os.path.join(MODELS_DIR, "previews")
+
+# The Mac edition's own car, number 44: the same car in British Racing Green and yellow, built with
+# "-- --green" after the script's name, into files of its own. Its paint, by the material's name; anything
+# not here is as it is on the red car.
+GREEN = "--green" in sys.argv
+LIVERY = "_green" if GREEN else ""
+GREEN_PAINT = {
+    "paint_body": 0x0F5A36,
+    "paint_cage": 0x0A3F26,
+    "paint_deck": 0xF5C211,
+    "paint_helmet": 0xF5C211,
+    "paint_helmet_stripe": 0x0F5A36,
+    "cast_rocker": 0x0F5A36,
+    "padding_suit": 0xE4E0D2,
+    "rubber_wire": 0xF5C211,
+    "paint_frame": 0x0F5A36,        # and the cockpit's
+    "frame_top": 0x0F5A36,
+    "paint_panel": 0x0F5A36,
+    "paint_marker": 0xF5C211,
+}
+
 BLEND_PATH = os.path.join(OUT_DIR, "car.blend")
-GLB_PATH = os.path.join(MODELS_DIR, "car.glb")
+GLB_PATH = os.path.join(MODELS_DIR, f"car{LIVERY}.glb")
 
 # The rear end, in game units (cm). The axle, brakes, differential and spoiler all follow the wheel.
 GROUND = -40.5          # where the tyres stand; the game relies on it
@@ -97,6 +120,8 @@ def hex_rgba(hex_rgb):
 
 
 def make_material(name, hex_rgb, metallic=0.0, roughness=0.5, fixed_colour=False):
+    if GREEN:
+        hex_rgb = GREEN_PAINT.get(name, hex_rgb)
     mat = bpy.data.materials.new(name=name)
     if mat.node_tree is None:
         mat.use_nodes = True
@@ -767,6 +792,68 @@ def on_top(tub, xg, zg, depth=1.5):
     return xg, hit.z * 100.0 - depth, zg
 
 
+def build_roundel(name, whole, normals, centre, across, up, facing, radius, mats):
+    """A white disc with the number 44 on it, lying on the body as if it were painted there. centre is in game
+    units; across, up and facing are its directions in Blender's space. whole: the tub's BVHTree, and normals
+    its faces' points and their normals, so that the light falls on the disc as it does on the paint round it."""
+    # A 4 in a box 1 high, from its bottom left corner: corners round the outside, and the hole in it
+    outside = [(0.40, 0.0), (0.60, 0.0), (0.60, 0.20), (0.72, 0.20), (0.72, 0.37), (0.60, 0.37), (0.60, 1.0), (0.37, 1.0), (0.0, 0.36), (0.0, 0.20), (0.40, 0.20)]
+    hole = [(0.17, 0.37), (0.40, 0.37), (0.40, 0.76)]
+    height, gap = radius * 1.02, 0.07
+    fours = [[((x + shift) * height, (y - 0.5) * height) for x, y in ring] for shift in (-0.72 - gap * 0.5, gap * 0.5) for ring in (outside, hole)]
+
+    def inside(ring, x, y):
+        odd = False
+        for (xa, ya), (xb, yb) in zip(ring, ring[1:] + ring[:1]):
+            if (ya > y) != (yb > y) and x < xa + (y - ya) / (yb - ya) * (xb - xa):
+                odd = not odd
+        return odd
+
+    # Flat first: a disc, cut along the number's edges, and into strips so that it can follow the body's curves
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.verify()
+    bm.faces.new([bm.verts.new((radius * math.cos(a), radius * math.sin(a), 0.0)) for a in [2.0 * math.pi * k / 72 for k in range(72)]])
+
+    def cut(x, y, nx, ny):
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-4, plane_co=(x, y, 0.0), plane_no=(nx, ny, 0.0))
+
+    for ring in fours:
+        for (xa, ya), (xb, yb) in zip(ring, ring[1:] + ring[:1]):
+            cut(xa, ya, yb - ya, xa - xb)
+    strips = int(radius / 1.5)
+    for k in range(-strips, strips + 1):
+        cut(k * 1.5, 0.0, 1.0, 0.0)
+        cut(0.0, k * 1.5, 0.0, 1.0)
+    obj = create_mesh_object(name, bmesh.new(), mats["paint_roundel"], smooth=True)
+    m_number = ensure_material_slot(obj, mats["paint_number"])
+    for f in bm.faces:
+        at = f.calc_center_median()
+        f.smooth = True
+        f.material_index = m_number if sum(inside(ring, at.x, at.y) for ring in fours) % 2 else 0
+        for loop in f.loops:
+            loop[uv_layer].uv = (loop.vert.co.x / 14.0, loop.vert.co.y / 14.0)
+
+    # Then onto the body, just clear of it
+    middle = g2b(*centre)
+    facing_out = []
+    for v in bm.verts:
+        start = middle + (across * v.co.x + up * v.co.y) / 100.0 + facing * 0.5
+        hit, _, face, _ = whole.ray_cast(start, -facing)
+        points = normals[face]
+        weights = poly_3d_calc([p for p, _ in points], hit)
+        normal = sum((n * w for (_, n), w in zip(points, weights)), Vector()).normalized()
+        v.co = hit + normal * 0.0012
+        facing_out.append(normal)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.normal_update()
+    if sum(f.normal.dot(facing) for f in bm.faces) < 0.0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.normals_split_custom_set_from_vertices(facing_out)
+    return obj
+
+
 def build_tub(mats):
     """Lofted stunt-car tub (two-tone red body + white top deck) with an open nose, its grille & the cockpit opening."""
     # Where along the car, half the width, bottom, top, how oval it is (0: a rounded box), and how much of the
@@ -856,6 +943,9 @@ def build_tub(mats):
     m_duct = ensure_material_slot(tub_obj, mats["plain_soot"])
     paint_body(bm, m_body, m_deck)
     whole = BVHTree.FromBMesh(bm)               # before the opening is cut
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.normal_update()
+    normals = [[(v.co.copy(), v.normal.copy()) for v in f.verts] for f in bm.faces]
     cut_opening(bm, m_duct)
 
     # The nose's mouth: its edge rolled inwards, then a dark duct going back, closed at its end
@@ -906,8 +996,15 @@ def build_tub(mats):
     parts.append(create_rounded_box("SeatLower", g2b(0, 9, -25.5), (0.17, 0.025, 0.11), 0.020, mats["carbon_aero"]))
     parts.append(create_rounded_box("SeatCushion", g2b(0, 1, -10), (0.17, 0.15, 0.03), 0.020, mats["padding_vinyl"]))
 
+    # The number: on the nose, to be read from in front of the car, and on each side under the driver. It's
+    # back to front here: the game's axes are the other way round from Blender's, so it shows everything mirrored
+    if GREEN:
+        parts.append(build_roundel("NumberNose", whole, normals, (0.0, 0.0, 143.0), Vector((-1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0)), 10.5, mats))
+        for s in (-1, 1):
+            parts.append(build_roundel(f"NumberSide_{s}", whole, normals, (0.0, 4.4, -8.0), Vector((0.0, -s, 0.0)), Vector((0.0, 0.0, 1.0)), Vector((s, 0.0, 0.0)), 10.0, mats))
+
     # Side carbon aero panels
-    for s in (-1, 1):
+    for s in () if GREEN else (-1, 1):
         parts.append(
             create_rounded_box(
                 f"SidePanel_{s}",
@@ -1509,6 +1606,8 @@ def build_materials():
         "paint_deck": make_material("paint_deck", 0xEEEEFA, metallic=0.15, roughness=0.32, fixed_colour=True),
         "paint_helmet": make_material("paint_helmet", 0xF4F4F0, metallic=0.10, roughness=0.22, fixed_colour=True),
         "paint_helmet_stripe": make_material("paint_helmet_stripe", 0xB01E26, metallic=0.45, roughness=0.30),
+        "paint_roundel": make_material("paint_roundel", 0xF4F4F0, metallic=0.10, roughness=0.32, fixed_colour=True),
+        "paint_number": make_material("paint_number", 0x111113, metallic=0.10, roughness=0.32, fixed_colour=True),
         "paint_spring": make_material("paint_spring", 0xF2C418, metallic=0.30, roughness=0.35, fixed_colour=True),
         "paint_caliper": make_material("paint_caliper", 0xD8A020, metallic=0.45, roughness=0.35, fixed_colour=True),
         "chrome": make_material("chrome_trim", 0xE4E5E8, metallic=1.0, roughness=0.06),
@@ -1554,7 +1653,8 @@ def main():
     join_into_target(car_body, body_parts[1:])
 
     # Clean save & export BEFORE adding preview cameras/lights/floor/mirrored wheels
-    bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+    if not GREEN:                       # only the .glb: this script has the rest
+        bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
     bpy.ops.export_scene.gltf(
         filepath=GLB_PATH,
         export_format="GLB",
@@ -1569,7 +1669,8 @@ def main():
         export_animations=False,
     )
 
-    setup_preview_and_render(wheel_front, wheel_rear)
+    if not GREEN:                       # its number would be back to front; the game's --model-viewer shows it
+        setup_preview_and_render(wheel_front, wheel_rear)
 
 
 if __name__ == "__main__":

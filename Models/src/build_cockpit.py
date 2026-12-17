@@ -13,6 +13,8 @@ if OUT_DIR not in sys.path:
     sys.path.insert(0, OUT_DIR)
 
 from build_car import (
+    GREEN,
+    LIVERY,
     g2b,
     make_material,
     ensure_material_slot,
@@ -32,7 +34,7 @@ from build_car import (
 MODELS_DIR = os.path.dirname(OUT_DIR)
 PREVIEW_DIR = os.path.join(MODELS_DIR, "previews")
 BLEND_PATH = os.path.join(OUT_DIR, "cockpit.blend")
-GLB_PATH = os.path.join(MODELS_DIR, "cockpit.glb")
+GLB_PATH = os.path.join(MODELS_DIR, f"cockpit{LIVERY}.glb")
 
 VIEW = math.tan(math.radians(22.5))  # 0.41421356
 TOP = 1.0 - 2.0 * 16.0 / 200.0      # +0.84
@@ -608,7 +610,8 @@ def main():
     steering_wheel.matrix_world = place
 
     # Clean save & export BEFORE adding preview camera/lights/mirrored left wheel
-    bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+    if not GREEN:
+        bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
     bpy.ops.export_scene.gltf(
         filepath=GLB_PATH,
         export_format="GLB",
@@ -623,7 +626,8 @@ def main():
         export_animations=False,
     )
 
-    render_previews(cockpit_wheel, cockpit_arms, wheel_centre_r, arm_pivot_r)
+    if not GREEN:
+        render_previews(cockpit_wheel, cockpit_arms, wheel_centre_r, arm_pivot_r)
 
 
 if __name__ == "__main__":
