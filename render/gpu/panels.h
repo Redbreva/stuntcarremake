@@ -6,7 +6,7 @@
  * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
  */
 
-// The track menu, the track preview and GAME OVER: panels with the choices and the keys, which the picture
+// The game's menus (menu.h): panels with the choices and the keys, which the picture
 // shows through. Over the classic and the hi-res picture alike, when they're drawn with SDL's GPU API; with
 // OpenGL the game has plain text instead (StuntCarRacer.cpp: RenderText).
 //
@@ -21,14 +21,20 @@
 
 struct PanelMenu
 {
-	enum Page { NONE, TRACKS, PREVIEW, ON_CRANE, GAME_ENDED } page;
-	char tracks[8][32];			// the names
-	int track;					// the one chosen, 0 to 7, or -1
+	enum Page { NONE, MAIN, TRACKS, SETTINGS, PREVIEW, PAUSED, ON_CRANE, GAME_ENDED } page;
+	struct Row
+	{
+		char key[4];			// the old key for it, or empty
+		char text[40];
+		char value[16];			// what Left and Right change, or empty
+	} rows[12];
+	int rowCount, bar;			// bar: the row chosen
+	char track[40];				// the name of the one chosen, or empty
 	bool superLeague;
 	bool joystick;				// show the gamepad's buttons
 	bool canSwitch;				// F12 changes between classic and hi-res
 	bool scenery;				// F4 changes the scenery
-	bool plainKeys;				// show Escape, F4, F9 and F10 too
+	bool plainKeys;				// show F4, F9 and F10 too
 	const char *result;			// how the race ended, for GAME_ENDED
 };
 

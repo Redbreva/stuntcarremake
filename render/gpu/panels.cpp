@@ -39,6 +39,17 @@ SDL_GPUBuffer *square = NULL;
 #define ARROW_UP		"\xE2\x86\x91"
 #define ARROW_RIGHT		"\xE2\x86\x92"
 #define ARROW_DOWN		"\xE2\x86\x93"
+#define VALUE_LEFT		"\xE2\x97\x80"		// triangles
+#define VALUE_RIGHT		"\xE2\x96\xB6"
+
+#ifdef __APPLE__
+#define KEY_ENTER		"RETURN"
+#else
+#define KEY_ENTER		"ENTER"
+#endif
+
+#define ROW_HEIGHT		(44.0f)
+#define VALUE_WIDTH		(116.0f)		// room for "Standard" between the triangles
 
 void DrawPanel( SDL_Surface *to, float x, float y, float w, float h )
 {
@@ -69,55 +80,100 @@ const char *LeagueName( const PanelMenu &menu )
 	return menu.superLeague ? "SUPER LEAGUE" : "STANDARD LEAGUE";
 }
 
-void DrawTracks( SDL_Surface *to, const PanelMenu &menu )
+// The rows of the menu, with the bar on one of them. Returns where the next thing can go.
+float DrawRows( SDL_Surface *to, const PanelMenu &menu, float x, float y, float w )
 {
-	float s = unit, x = 28, w = 356, h = 452, y = PANELS_HEIGHT - 24 - h;
-	DrawPanel( to, x, y, w, h );
-	Text( to, "CHOOSE A TRACK", (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
-	Fill( to, (x + 22) * s, (y + 59) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
-	for (int i = 0; i < 8; i++)
+	float s = unit;
+	bool keys = false;
+	for (int i = 0; i < menu.rowCount; i++)
+		keys = keys || menu.rows[i].key[0];
+	for (int i = 0; i < menu.rowCount; i++)
 	{
-		float middle = y + 92 + i * 47;
-		char number[2] = { static_cast<char>('1' + i), 0 };
-		if (i == menu.track)
-			Fill( to, (x + 12) * s, (middle - 21) * s, (w - 24) * s, 42 * s, 6 * s, 0x2C84C8 );
-		DrawKey( to, unit, number, x + 22, middle );
-		Text( to, menu.tracks[i], (x + 72) * s, (middle + 8) * s, 23 * s, 0, 0xFFFFFF );
+		const PanelMenu::Row &row = menu.rows[i];
+		float middle = y + ROW_HEIGHT * (i + 0.5f), right = x + w - 44;
+		if (i == menu.bar)
+			Fill( to, (x + 12) * s, (middle - 20) * s, (w - 24) * s, 40 * s, 6 * s, 0x2C84C8 );
+		if (row.key[0])
+			DrawKey( to, unit, row.key, x + 22, middle );
+		Text( to, row.text, (x + (keys ? 72 : 26)) * s, (middle + 8) * s, 22 * s, 0, 0xFFFFFF );
+		if (!row.value[0])
+			continue;
+		Text( to, row.value, (right - VALUE_WIDTH / 2) * s, (middle + 8) * s, 22 * s, 0.5f, (i == menu.bar) ? 0xFFFFFF : 0x50D0F0 );
+		if (i == menu.bar)
+		{
+			Text( to, VALUE_LEFT, (right - VALUE_WIDTH - 4) * s, (middle + 6) * s, 16 * s, 0.5f, 0xFFFFFF );
+			Text( to, VALUE_RIGHT, (right + 4) * s, (middle + 6) * s, 16 * s, 0.5f, 0xFFFFFF );
+		}
 	}
+	return y + ROW_HEIGHT * menu.rowCount;
+}
 
-	// What's chosen, and what next
-	if (menu.track < 0)
-		return;
-	w = 400;
-	x = PANELS_WIDTH - 28 - w;
-	h = 192.0f + (menu.joystick ? 40 : 0) + (menu.plainKeys ? 40 : 0);
-	y = PANELS_HEIGHT - 24 - h;
+// A heading with a line under it, and perhaps a smaller one. Returns where the next thing can go.
+float DrawHeading( SDL_Surface *to, const char *heading, const char *smaller, float x, float y, float w )
+{
+	float s = unit, line = smaller ? 84 : 59;
+	Text( to, heading, (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
+	if (smaller)
+		Text( to, smaller, (x + 22) * s, (y + 70) * s, 17 * s, 0, 0x50D0F0 );
+	Fill( to, (x + 22) * s, (y + line) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
+	return y + line + 9;
+}
+
+// A panel with a heading and the rows, and that is all
+float RowsPanelHeight( const PanelMenu &menu, bool smaller )
+{
+	return (smaller ? 93 : 68) + ROW_HEIGHT * menu.rowCount + 10;
+}
+
+void DrawRowsPanel( SDL_Surface *to, const PanelMenu &menu, const char *heading, const char *smaller, float x, float y, float w )
+{
+	DrawPanel( to, x, y, w, RowsPanelHeight( menu, smaller != NULL ) );
+	DrawRows( to, menu, x, DrawHeading( to, heading, smaller, x, y, w ), w );
+}
+
+// The main menu, the track menu and the settings: the rows on the left, and on the right how to use them
+void DrawTrackMenu( SDL_Surface *to, const PanelMenu &menu )
+{
+	const bool tracks = (menu.page == PanelMenu::TRACKS), settings = (menu.page == PanelMenu::SETTINGS);
+	float w = settings ? 500 : 356;
+	DrawRowsPanel( to, menu, tracks ? "CHOOSE A TRACK" : settings ? "SETTINGS" : "STUNT CAR RACER", NULL,
+				   28, PANELS_HEIGHT - 24 - RowsPanelHeight( menu, false ), w );
+
+	const bool change = tracks || settings, back = tracks || settings;
+	const int hints = 2 + (change ? 1 : 0) + (back ? 1 : 0);
+	w = menu.joystick ? 380 : 320;
+	float h = 40.0f * hints + 20 + (tracks ? 85 : 0), x = PANELS_WIDTH - 28 - w, y = PANELS_HEIGHT - 24 - h;
 	DrawPanel( to, x, y, w, h );
-	Text( to, menu.tracks[menu.track], (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
-	Text( to, LeagueName( menu ), (x + 22) * s, (y + 70) * s, 17 * s, 0, 0x50D0F0 );
-	Fill( to, (x + 22) * s, (y + 84) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
-	float row = y + 115, words = x + (menu.joystick ? 130 : menu.plainKeys ? 88 : 72);
+	float row = y + 30, words = x + (menu.joystick ? 196 : 122);
+	if (tracks)
+		row = DrawHeading( to, menu.track, LeagueName( menu ), x, y, w ) + 22;
 	if (menu.joystick)
+		DrawHint( to, "*D-PAD", "", change ? "Move, change" : "Move", x + 22, words, row );
+	else
 	{
-		DrawHint( to, "*D-PAD", "", "Choose a track", x + 22, words, row );
-		row += 40;
+		DrawHint( to, ARROW_UP, ARROW_DOWN, "Move", x + 22, words, row );
+		if (change)
+			DrawHint( to, ARROW_LEFT, ARROW_RIGHT, settings ? "Change" : "Change league", x + 22, words, row += 40 );
 	}
-	DrawHint( to, "S", menu.joystick ? PadName( PAD_BOOST ) : "", "Select this track", x + 22, words, row );
-	DrawHint( to, "L", "", "Change league", x + 22, words, row + 40 );
-	if (menu.plainKeys)
-		DrawHint( to, "ESC", "", "Quit", x + 22, words, row + 80 );
+	if (menu.joystick && change)
+		DrawHint( to, "*LEFT STICK", "", "The same", x + 22, words, row += 40 );
+	DrawHint( to, KEY_ENTER, menu.joystick ? PadName( PAD_BOOST ) : "", "Choose", x + 22, words, row += 40 );
+	if (back)
+		DrawHint( to, "ESC", menu.joystick ? PadName( PAD_BRAKE ) : "", "Back", x + 22, words, row += 40 );
 }
 
 void DrawPreview( SDL_Surface *to, const PanelMenu &menu )
 {
 	float s = unit, x = 28, w = PANELS_WIDTH - 56, h = menu.plainKeys ? 267 : 228, y = PANELS_HEIGHT - 20 - h;
+
+	// What to do next, over the controls
+	float rowsHeight = ROW_HEIGHT * menu.rowCount + 20;
+	DrawPanel( to, x, y - 12 - rowsHeight, 250, rowsHeight );
+	DrawRows( to, menu, x, y - 12 - rowsHeight + 10, 250 );
+
 	DrawPanel( to, x, y, w, h );
-	Text( to, menu.track < 0 ? "" : menu.tracks[menu.track], (x + 22) * s, (y + 41) * s, 27 * s, 0, 0xFFD83C );
+	Text( to, menu.track, (x + 22) * s, (y + 41) * s, 27 * s, 0, 0xFFD83C );
 	Text( to, LeagueName( menu ), (x + 324) * s, (y + 40) * s, 17 * s, 0, 0x50D0F0 );
-	float start = DrawKey( to, unit, "S", x + 628, y + 33 );
-	if (menu.joystick)
-		start = DrawKey( to, unit, PadName( PAD_BOOST ), start, y + 33 );
-	Text( to, "START THE RACE", (start + 6) * s, (y + 40) * s, 20 * s, 0, 0xFFD83C );
 	Fill( to, (x + 22) * s, (y + 60) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
 
 	float left = x + 22, centre = x + 324, right = x + 628, row = y + 117;
@@ -130,7 +186,7 @@ void DrawPreview( SDL_Surface *to, const PanelMenu &menu )
 		DrawHint( to, PadName( PAD_BRAKE2 ), "", "Brake", left, left + 142, row + 78 );
 		DrawHint( to, PadName( PAD_BOOST ), "", "Boost", centre, centre + 90, row );
 		DrawHint( to, PadName( PAD_TURN ), "", "Turn round", centre, centre + 90, row + 39 );
-		DrawHint( to, PadName( PAD_PAUSE ), "", "Pause and resume", right, right + 112, row );
+		DrawHint( to, PadName( PAD_PAUSE ), "", "Pause", right, right + 112, row );
 		DrawHint( to, PadName( PAD_TRACKS ), "", "Track menu", right, right + 112, row + 39 );
 	}
 	else
@@ -140,7 +196,7 @@ void DrawPreview( SDL_Surface *to, const PanelMenu &menu )
 		DrawHint( to, ARROW_DOWN, "", "Brake", left, left + 92, row + 78 );
 		DrawHint( to, "SPACE", "", "Boost", centre, centre + 90, row );
 		DrawHint( to, "R", "", "Turn round", centre, centre + 90, row + 39 );
-		DrawHint( to, "P", "O", "Pause and resume", right, right + 112, row );
+		DrawHint( to, "ESC", "P", "Pause", right, right + 112, row );
 		DrawHint( to, "M", "", "Track menu", right, right + 112, row + 39 );
 	}
 	if (menu.canSwitch)
@@ -150,18 +206,14 @@ void DrawPreview( SDL_Surface *to, const PanelMenu &menu )
 		if (menu.scenery)
 			DrawHint( to, "F4", "", "Scenery", left, left + (menu.joystick ? 142 : 92), row + 117 );
 		DrawHint( to, "F9", "F10", "Faster, slower", centre, centre + 114, row + 117 );
-		DrawHint( to, "ESC", "", "Quit", right, right + 112, row + 117 );
 	}
 }
 
-void DrawGameOver( SDL_Surface *to, const PanelMenu &menu )
+// In the middle of the race's picture
+void DrawInRace( SDL_Surface *to, const PanelMenu &menu )
 {
-	float s = unit, w = 400, h = 152, x = (PANELS_WIDTH - w) / 2, y = 190;
-	DrawPanel( to, x, y, w, h );
-	Text( to, "GAME OVER", (x + 22) * s, (y + 43) * s, 27 * s, 0, 0xFFD83C );
-	Text( to, menu.result, (x + 22) * s, (y + 70) * s, 17 * s, 0, 0x50D0F0 );
-	Fill( to, (x + 22) * s, (y + 84) * s, (w - 44) * s, 2 * s, 0, 0xBA2416 );
-	DrawHint( to, "M", menu.joystick ? PadName( PAD_BOOST ) : "", "Back to the tracks", x + 22, x + (menu.joystick ? 130 : 72), y + 115 );
+	const bool paused = (menu.page == PanelMenu::PAUSED);
+	DrawRowsPanel( to, menu, paused ? "PAUSED" : "GAME OVER", paused ? NULL : menu.result, (PANELS_WIDTH - 360) / 2, 140, 360 );
 }
 
 // The car hangs over the track, and the player says when
@@ -263,20 +315,23 @@ void DrawPanels( SDL_GPUDevice *device, SDL_GPUCommandBuffer *cmd, SDL_GPUTextur
 	int h = SDL_clamp( static_cast<int>( lroundf( PANELS_HEIGHT * unit ) ), 1, area.h );
 	if (panels.width != w || panels.height != h)
 		CloseFonts();		// the last size's
-	char now[80];
-	SDL_snprintf( now, sizeof(now), "%d %d %d %d %d %d %d %d %s", menu.page, menu.track, menu.superLeague, menu.joystick,
+	char state[80];
+	SDL_snprintf( state, sizeof(state), "%d %d %d %d %d %d %d %d %s", menu.page, menu.bar, menu.superLeague, menu.joystick,
 				  menu.canSwitch, menu.scenery, menu.plainKeys, GamepadButtons(), menu.result );
+	std::string now = std::string( state ) + "|" + menu.track;
+	for (int i = 0; i < menu.rowCount; i++)
+		now = now + "|" + menu.rows[i].text + "=" + menu.rows[i].value;
 	SDL_Surface *surface = Redraw( &panels, w, h, now );
 	if (surface)
 	{
-		if (menu.page == PanelMenu::TRACKS)
-			DrawTracks( surface, menu );
-		else if (menu.page == PanelMenu::PREVIEW)
+		if (menu.page == PanelMenu::PREVIEW)
 			DrawPreview( surface, menu );
 		else if (menu.page == PanelMenu::ON_CRANE)
 			DrawOnCrane( surface, menu );
+		else if (menu.page == PanelMenu::PAUSED || menu.page == PanelMenu::GAME_ENDED)
+			DrawInRace( surface, menu );
 		else
-			DrawGameOver( surface, menu );
+			DrawTrackMenu( surface, menu );
 		Upload( device, cmd, &panels, surface );
 		SDL_DestroySurface( surface );
 	}
