@@ -82,7 +82,8 @@ static const struct
 	{L"Damage wrecks the car", SETTING_WRECK},
 	{L"Crane", SETTING_CRANE},
 	{L"Scenery", SETTING_SCENERY},
-	{L"Sounds", SETTING_SOUNDS},
+	{L"Sounds", SETTING_HIRES_PICTURE_SOUNDS},	// only the one for the picture that is shown is used
+	{L"Sounds", SETTING_CLASSIC_PICTURE_SOUNDS},
 	{L"Sound volume", SETTING_VOLUME}
 };
 
@@ -106,19 +107,19 @@ static SettingType GetRowSetting (long row, const WCHAR **text)
 	return NUM_SETTINGS;
 	}
 
-// The hi-res picture has fewer settings. When the picture changes, the bar stays on the same one
+// The hi-res picture has fewer settings. When the picture changes, the bar stays on the same row
 static void KeepSettingsBar (bool opened)
 	{
 	static long previousRows = 0;
-	static SettingType previousSetting = NUM_SETTINGS;
+	static const WCHAR *previousText = L"";
 	const WCHAR *text;
 	long rows = 0;
 
 	while (GetRowSetting(rows, &text) != NUM_SETTINGS) ++rows;
 	if (!opened && (rows != previousRows))
-		for (bar = 0; (bar < rows) && (GetRowSetting(bar, &text) != previousSetting); ++bar);
+		for (bar = 0; (bar < rows) && (GetRowSetting(bar, &text) != NUM_SETTINGS) && wcscmp(text, previousText); ++bar);
 	previousRows = rows;
-	previousSetting = GetRowSetting(bar, &text);
+	GetRowSetting(bar, &previousText);
 	}
 
 /*	======================================================================================= */
@@ -236,7 +237,7 @@ void GetMenuRowParts (long row, MenuRowParts *parts)
 	if (setting == NUM_SETTINGS)
 		return;
 	const long value = GetGameSetting(setting);
-	if ((setting == SETTING_PICTURE) || (setting == SETTING_SOUNDS))
+	if ((setting == SETTING_PICTURE) || (setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS))
 		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"Hi-res" : L"Classic" );
 	else if (GetSettingMaximum(setting) == 1)
 		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"On" : L"Off" );

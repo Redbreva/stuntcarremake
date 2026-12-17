@@ -198,8 +198,9 @@ Without those two options the game looks and sounds as it always has, until you
 choose the hi-res picture or sounds on the settings page, which are then saved.
 
 F12 changes between the classic and the hi-res picture at any time, also during
-a race, and the sounds with it. The settings page can change each on its own.
-For this, SDL 3 builds draw the classic picture with the GPU too when there is
+a race. Each picture has its own sounds: hi-res with the hi-res one and classic with
+the classic one, until you change them on the settings page.
+For F12, SDL 3 builds draw the classic picture with the GPU too when there is
 Vulkan or Metal; `--renderer=classic-gl` draws it with OpenGL as before, and F12
 then does nothing. On a Mac keyboard F12 may need the fn key.
 
