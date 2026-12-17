@@ -15,6 +15,7 @@
 //   120 down 1073741906 0 0      tick, key down, SDL key code, modifier keys, repeat
 //   131 up 1073741906 0 0
 //   300 pad 5                    gamepad driving input from this tick on
+//   420 menu 4                   the gamepad in a menu: a MenuActionType (menu.h)
 //   8603 end                     the game quit during this tick
 // A tick is one call of process_events(), so one 50Hz game tick.
 
@@ -28,6 +29,7 @@
 #endif
 
 #include "StuntCarRacer.h"
+#include "menu.h"
 #include "core/replay.h"
 #include "core/GameState.h"
 
@@ -48,7 +50,7 @@ static long firstDifference = 0;
 struct ReplayEvent
 {
 	long tick;
-	int type;							// 'd' key down, 'u' key up, 'p' pad, 'e' end
+	int type;							// 'd' key down, 'u' key up, 'p' pad, 'm' menu, 'e' end
 	long code, mod, repeat;
 };
 static std::vector<ReplayEvent> events;	// being played
@@ -345,6 +347,14 @@ void ReplayStartTick( void )
 		}
 		SDL_Event event;
 		memset( &event, 0, sizeof(event) );
+		if (e.type == 'm')
+		{
+			event.type = SDL_USEREVENT;		// in its place among the keys: see ReplayKeepEvent
+			event.user.windowID = REPLAY_WINDOW_ID;
+			event.user.code = static_cast<Sint32>(e.code);
+			SDL_PushEvent( &event );
+			continue;
+		}
 		event.type = (e.type == 'd') ? SDL_KEYDOWN : SDL_KEYUP;
 		event.key.windowID = REPLAY_WINDOW_ID;
 #ifdef USE_SDL3
@@ -386,6 +396,11 @@ bool ReplayKeepEvent( const SDL_Event &event )
 	{
 		if (key)
 			return event.key.windowID == REPLAY_WINDOW_ID;
+		if (event.type == SDL_USEREVENT && event.user.windowID == REPLAY_WINDOW_ID)
+		{
+			MenuAction( static_cast<MenuActionType>(event.user.code) );
+			return false;
+		}
 		// the real keyboard and gamepads are ignored while a recording plays
 #ifdef USE_SDL3
 		return !((event.type >= SDL_EVENT_KEY_DOWN && event.type <= SDL_EVENT_TEXT_EDITING_CANDIDATES) ||
@@ -419,5 +434,11 @@ unsigned long ReplayGamepad( unsigned long live )
 		padInput = live;
 	}
 	return live;
+}
+
+void ReplayMenu( int action )
+{
+	if (ReplayMode == REPLAY_RECORD && recording)
+		fprintf( recording, "%ld menu %d\n", tick, action );
 }
 #endif

@@ -340,6 +340,8 @@
     <ClInclude Include="resource.h" />
     <ClInclude Include="StuntCarRacer.h" />
     <ClInclude Include="Track.h" />
+    <ClInclude Include="menu.h" />
+    <ClInclude Include="settings.h" />
     <ClInclude Include="wavefunctions.h" />
     <ClInclude Include="XBOXController.h" />
   </ItemGroup>
@@ -372,6 +374,8 @@
     <ClCompile Include="Track.cpp">
       <WarningLevel Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Level4</WarningLevel>
     </ClCompile>
+    <ClCompile Include="menu.cpp" />
+    <ClCompile Include="settings.cpp" />
     <ClCompile Include="wavefunctions.cpp" />
     <ClCompile Include="XBOXController.cpp" />
   </ItemGroup>

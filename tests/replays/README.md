@@ -31,6 +31,9 @@ faster from high up. Its first fall is from 136 m.
 `crane-std-1-little-ramp-19000` and `crane-super-4-big-ramp-15000` are the same races with `rules crane` (`--crane`): the
 drop start, then the car lifted from both sides of the track. Boost is tapped every 3 seconds, which drops it.
 
+Space and A choose in the menus since 2026-12-16. Two recordings had boosts after the race was over, which would now start
+another one; those keys were taken out of the recordings, and the checksums are the same as before.
+
 ## Running them
 
     tests/replays/run_replays.sh build/StuntCarRacer.app/Contents/MacOS/StuntCarRacer   # Mac

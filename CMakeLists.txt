@@ -96,6 +96,8 @@ set(STUNT_SOURCES
     core/game_state.cpp
     StuntCarRacer.cpp
     Track.cpp
+    menu.cpp
+    settings.cpp
     wavefunctions.cpp
     XBOXController.cpp
     render/smooth.cpp
@@ -110,6 +112,8 @@ set(STUNT_HEADERS
     Opponent_Behaviour.h
     StuntCarRacer.h
     Track.h
+    menu.h
+    settings.h
     wavefunctions.h
     XBOXController.h
     render/smooth.h

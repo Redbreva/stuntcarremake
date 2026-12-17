@@ -17,6 +17,8 @@ This README calls the builds that use SDL2 "SDL2 builds".
 | Gamepad | Yes | Yes | Yes | No | Yes (untested) |
 | Gamepad D-pad and menus | No | Yes | Yes | No | Yes (untested) |
 | Smooth drawing | No | Yes | Yes | No | No |
+| Sound volume | No | Yes | Yes | Yes | Yes (untested) |
+| Settings are saved | Yes (untested) | Yes | Yes | Yes | No |
 
 The other platforms (Pandora, Pyra, ODROID, CHIP) use SDL 1.2 by default.
 
@@ -118,7 +120,7 @@ On Windows, macOS, Linux and the web:
 - R turns the car round
 - P pauses, O resumes
 - M goes back to the track menu
-- Esc quits (not on the web)
+- Esc opens the paused menu
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
 - Cmd+Return switches full screen on and off (macOS)
 - F4 changes the scenery on the horizon (classic picture only)
@@ -127,18 +129,27 @@ On Windows, macOS, Linux and the web:
 - F12 changes between the classic and the hi-res picture (SDL 3 builds, see
   "Hi-res version")
 
+In the menus, the up and down arrows move and Enter or Space chooses. Left and right
+(or Enter) change the league and the settings. Esc goes back, and on the main menu it
+moves to Quit and then quits (not on the web). The paused menu can turn the car round,
+start the race again or go back to the track menu. The keys 1 to 8, S, L and M still
+work as well.
+
+The main menu has a page of settings, which are saved (see below).
+
 ### The function-key strip
 
 When the picture is drawn with Vulkan or Metal (SDL 3 builds, see "Hi-res
 version"), the window has a strip of function keys under it. They can be clicked
 too. A blue key is on, and a dim one can't be used just now.
 
-- F1 selects the track, starts the race, and goes on after a pause
+- F1 goes on: from the main menu to the tracks, selects the track, starts the race,
+  continues after a pause, and races again
 - F2 pauses and resumes
 - F3 turns the sound off and on
 - F4 changes the scenery (classic picture)
 - F5 shows the frame rate
-- F6 shows the controls
+- F6 shows the controls, and Esc, Enter or F6 closes them
 - F7 changes between the standard and the super league (on the track menu)
 - F8 chooses the keys only, or the gamepad too. It starts with the keys only, and
   remembers the choice
@@ -147,24 +158,30 @@ too. A blue key is on, and a dim one can't be used just now.
 - F11 goes back to the track menu
 - F12 changes between the classic and the hi-res picture
 
-Esc does nothing here: close the window or press Cmd+Q to quit. With Shift, a
-function key does what it does without the strip. `--no-frame` leaves the strip out.
+With Shift, a function key does what it does without the strip. `--no-frame` leaves
+the strip out.
+
+### The rules
+
+In this edition the Amiga's wrecks and crane, and faster falls, are on from the start.
+Each has a row on the settings page. `--classic-rules` turns all three off for one game,
+whatever the settings say.
 
 Damage shows as a crack and holes along the top of the cockpit. It counts,
 as on the Amiga: it lasts for the whole race, also when the car is put back on
 the track, and if the crack reaches the other side the car is wrecked and the
-race is lost. With `--classic-rules` it's only for show, as in the original remake.
+race is lost. With "Damage wrecks the car" off it's only for show, as in the original remake.
 
 Off the high parts of a track the car falls faster than on the Amiga, whose gravity is
 about the real one: some tracks are over 200 metres high, so that takes 7 seconds. From 10
 metres down nothing changes, from 45 it falls as if gravity was twice as strong, and from
 224 three times. It hits the ground no harder than before, and jumps aren't affected.
-`--classic-rules` turns this off too.
+"Faster falls" on the settings page turns this off.
 
 A crane puts the car on the track, as on the Amiga: it lifts the car from beside the
 track and swings it over the road. At the start of a race it drops the car by itself,
 and the opponent waits for that. When the car has come off the track, press boost to
-drop it. With `--classic-rules` there's no crane.
+drop it. With "Crane" off the car is just put back.
 
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
@@ -173,9 +190,10 @@ Buttons are named Xbox style, with the PlayStation names in brackets.
 - Right trigger to accelerate, left trigger or B (Circle) to brake
 - A (Cross) for boost
 - Y (Triangle) to turn the car round, as R does (SDL2 builds)
-- In the menus (SDL2 builds): D-pad to choose a track, A (Cross) to select and
-  start, and to leave a finished race, Start (Options) to pause and resume, Back (Share or Create) for the
-  track menu
+- In the menus (SDL2 builds): D-pad or left stick to move, A (Cross) to choose,
+  B (Circle) to go back
+- Start (Options) to pause and resume, Back (Share or Create) for the track menu
+  (SDL2 builds)
 
 On Pandora:
 
@@ -193,9 +211,9 @@ sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
 the Windows or web builds. F5 shows the frame rate.
 
-In these builds the track menu, the track preview and GAME OVER are panels with
-the keys on them, over the hi-res and the classic picture. With a gamepad
-connected they show its buttons, with the PlayStation symbols on one of those.
+In these builds the menus are panels with the keys on them, over the hi-res and
+the classic picture. With a gamepad connected they show its buttons, with the
+PlayStation symbols on one of those.
 
 On Linux:
 
@@ -212,14 +230,15 @@ On macOS, build with SDL 3 as described above, then:
 open build/StuntCarRacer.app --args --renderer=hires --audio=hires
 ```
 
-Without those two options the game looks and sounds as it always has.
+Without those two options the game looks and sounds as it always has, until you
+choose the hi-res picture or sounds on the settings page, which are then saved.
 
 F12 changes between the classic and the hi-res picture at any time, also during
-a race. The sounds change with the picture, unless the game was started with the
-sounds of the other one. For this, SDL 3 builds draw the classic picture with
-the GPU too when there is Vulkan or Metal; `--renderer=classic-gl` draws it with
-OpenGL as before, and F12 then does nothing. On a Mac keyboard F12 may need the
-fn key.
+a race. Each picture has its own sounds: hi-res with the hi-res one and classic with
+the classic one, until you change them on the settings page.
+For F12, SDL 3 builds draw the classic picture with the GPU too when there is
+Vulkan or Metal; `--renderer=classic-gl` draws it with OpenGL as before, and F12
+then does nothing. On a Mac keyboard F12 may need the fn key.
 
 ## Smooth drawing
 
@@ -227,8 +246,24 @@ The macOS and Linux SDL2 builds can draw at the screen's refresh rate instead
 of at each physics step. Each picture is drawn part way between the last two
 physics steps, so the picture is about one step (roughly 120 ms) behind the
 game. The physics and the 50 Hz game tick are not changed. It is off by
-default: start the game with `--smooth`, or press I. The track menu and preview
-are drawn the same way.
+default: switch it on on the settings page, start the game with `--smooth`, or press I
+while playing. The track menu and preview are drawn the same way.
+
+## Saved settings
+
+The settings page, the scenery (F4), smooth drawing (I), and the last track and league
+are saved in a text file as soon as they change:
+
+- macOS: `~/Library/Application Support/StuntCarRacer/settings.txt`
+- Linux: `~/.config/stuntcarracer/settings.txt` (or in `$XDG_CONFIG_HOME`)
+- Windows: `%APPDATA%\StuntCarRacer\settings.txt`
+
+On the web they last until the page is closed. Options such as `--classic-rules` count for that
+game only and are not saved. A recorded race (`--record`, `--replay`) uses
+neither the file nor the settings page, so that it is the same on every computer.
+Delete the file to go back to the normal settings. The other versions of the game use the
+same file, but this edition's rules have names of their own in it (`mac_wreck`, `mac_crane`
+and `mac_fast_falls`), so changing them there changes nothing here.
 
 [![Play on Youtube](https://img.youtube.com/vi/qKTFntQtG6E/0.jpg)](https://www.youtube.com/watch?v=qKTFntQtG6E)
 

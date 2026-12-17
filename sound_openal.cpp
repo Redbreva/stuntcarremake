@@ -54,6 +54,7 @@ struct sound_source_t {
 static ALCdevice* Device = NULL;
 static ALCcontext* Context = NULL;
 int sound_minimum_volume;
+#define MAXIMUM_GAIN	0.5f
 int sound_initialized = 0;
 
 static void print_info ( void ) 
@@ -152,9 +153,8 @@ bool sound_init( void )
 	// and forsaken defined min volume as 1/3 of that
 	sound_minimum_volume = -10000 / 3;
 
-	// global listener sound set to 50% to reduce crackling
-	// TODO - we should probably have a global sound level setting
-	alListenerf(AL_GAIN, 0.5f);
+	// global listener sound set to 50% to reduce crackling, see also sound_set_level
+	alListenerf(AL_GAIN, MAXIMUM_GAIN);
 
 	{
 		ALfloat f;
@@ -172,13 +172,6 @@ bool sound_init( void )
 	return true;
 }
 
-// No sound at all, without stopping anything, or back to normal
-void sound_mute( bool mute )
-{
-	if(sound_initialized)
-		alListenerf(AL_GAIN, mute ? 0.0f : 0.5f);	// as sound_init sets it
-}
-
 void sound_destroy( void )
 {
 	if(!sound_initialized)
@@ -194,6 +187,25 @@ void sound_destroy( void )
 //
 // 3d routines
 //
+
+static long sound_level = 10;
+static bool sound_muted = false;
+
+void sound_set_level( long level )
+{
+	sound_level = level;
+	if(!sound_initialized)
+		return;
+	// squared, because half the gain doesn't sound like half the volume
+	alListenerf(AL_GAIN, sound_muted ? 0.0f : MAXIMUM_GAIN * (level * level) / 100.0f);
+}
+
+// No sound at all, without stopping anything, or back to the level that is set
+void sound_mute( bool mute )
+{
+	sound_muted = mute;
+	sound_set_level( sound_level );
+}
 
 bool sound_listener_position( float x, float y, float z )
 {
