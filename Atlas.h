@@ -56,6 +56,7 @@ enum eAtlas {
     eRoadRedDark2,
     eRoadRedLight2,
     eChain,
+    eDust0, eDust1, eDust2, eDust3, eDust4, eDust5, eDust6, eDust7,
     eLAST
 };
 

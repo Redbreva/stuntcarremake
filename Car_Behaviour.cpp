@@ -4357,6 +4357,9 @@ static void DrawDustClouds (void)
 
 	OffRoadSoundBuffer->SetFrequency(AMIGA_PAL_HZ / p);
 
+	// ferocity.of.sparks.or.clouds: the speed, at most 16
+	WantSparks(true, (abs(player_z_speed) >> 8) > 16 ? 16 : (abs(player_z_speed) >> 8), touching_road != 0);	// drawn by Car.cpp
+
 	if (!touching_road)
 		return;
 
@@ -4391,7 +4394,7 @@ on_an_edge:
 
 	if (p > 50) p = 50;		// set to maximum
 	// ferocity.of.sparks.or.clouds = p
-	WantSparks(p, touching_road != 0);	// drawn by Car.cpp
+	WantSparks(false, p, touching_road != 0);	// drawn by Car.cpp
 
 	p >>= 1;
 	if (p > 31) p = 31;

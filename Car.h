@@ -81,7 +81,7 @@ extern void FreeCockpitVertexBuffer (void);
 
 extern void DrawCockpit (IDirect3DDevice9 *pd3dDevice);
 
-extern void WantSparks (long ferocity, bool touching_road);
+extern void WantSparks (bool dust, long ferocity, bool touching_road);
 extern void StepSparks (bool moved);
 
 #endif	/* _CAR */
