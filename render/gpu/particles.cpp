@@ -122,17 +122,17 @@ void Particles::Update( float seconds, int kind, long ferocity, int side, const 
 			glm::vec3 from, push;
 			if (side)
 			{
-				from = glm::vec3( side * Random( 50.0f, 66.0f ), ground + Random( 0.0f, 6.0f ), Random( -150.0f, 150.0f ) );
-				push = glm::vec3( side * Random( 80.0f, 380.0f ), Random( 150.0f, 550.0f ) * strength, -Random( 0.0f, 200.0f ) );
+				from = glm::vec3( side * Random( 50.0f, 66.0f ), ground + Random( 0.0f, 6.0f ), Random( -60.0f, 190.0f ) );
+				push = glm::vec3( side * Random( 80.0f, 380.0f ), Random( 500.0f, 1100.0f ) * strength, -Random( 0.0f, 200.0f ) );	// up past the driver at speed, as on the Amiga
 			}
 			else
 			{
-				from = glm::vec3( Random( -60.0f, 60.0f ), ground + 4.0f, Random( -140.0f, 140.0f ) );
-				push = glm::vec3( Random( -250.0f, 250.0f ), Random( 150.0f, 450.0f ) * strength, -Random( 0.0f, 200.0f ) );
+				from = glm::vec3( Random( -60.0f, 60.0f ), ground + 4.0f, Random( -60.0f, 190.0f ) );
+				push = glm::vec3( Random( -250.0f, 250.0f ), Random( 400.0f, 900.0f ) * strength, -Random( 0.0f, 200.0f ) );
 			}
 			Spark s;
 			s.position = glm::vec3( car * glm::vec4( from, 1.0f ) );
-			s.velocity = carVelocity * Random( 0.55f, 0.8f ) + turn * push;
+			s.velocity = carVelocity * Random( 0.75f, 0.95f ) + turn * push;	// scraped off a car going at that speed
 			s.age = 0.0f;
 			s.life = Random( 0.22f, 0.6f );
 			sparks[sparkCount++] = s;
