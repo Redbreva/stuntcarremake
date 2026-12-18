@@ -987,6 +987,14 @@ void StepSparks( bool moved )
 	}
 }
 
+// For the hi-res picture (core/game_state.cpp): what the classic picture draws for the latest
+// physics step, 0 nothing, 1 sparks, 2 dust clouds; and how fierce they are
+int SparksShown( long *ferocity )
+{
+	*ferocity = sparks_shown ? sparks_ferocity : 0;
+	return !sparks_shown ? 0 : (shown_dust ? 2 : 1);
+}
+
 // Over the view, before the cockpit is drawn over them: yellow, with a white corner
 static void DrawSparkPixels( float wide, float scaleX, float scaleY )
 {

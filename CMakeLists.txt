@@ -318,6 +318,8 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/model_loader.h
                 render/gpu/scenery.cpp
                 render/gpu/scenery.h
+                render/gpu/particles.cpp
+                render/gpu/particles.h
                 render/gpu/third_party/cgltf.cpp
                 render/gpu/third_party/cgltf.h
                 render/gpu/gpu_device.cpp

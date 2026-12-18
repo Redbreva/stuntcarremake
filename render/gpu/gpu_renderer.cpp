@@ -33,6 +33,7 @@
 #include "render/gpu/cockpit_model.h"
 #include "render/gpu/model_loader.h"
 #include "render/gpu/scenery.h"
+#include "render/gpu/particles.h"
 #include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "StuntCarRacer.h"		// the screen layouts (BASE_WIDTH_*, BASE_HEIGHT)
@@ -404,6 +405,13 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUTransferBuffer *spriteTransfer;
 	SpriteVertex sprites[MAX_SPRITE_VERTICES];
 	Uint32 spriteCount;
+	Particles particles;							// sparks and dust (render/gpu/particles.cpp)
+	SDL_GPUGraphicsPipeline *dustPipeline;			// laid over what's behind, no depth written (particle.frag)
+	SDL_GPUGraphicsPipeline *sparkPipeline;			// added to what's behind, no depth written
+	SDL_GPUBuffer *particleBuffer;
+	SDL_GPUTransferBuffer *particleTransfer;
+	ParticleVertex particleVertices[MAX_PARTICLE_VERTICES];
+	Uint64 particleTime;							// when they were last moved (SDL_GetTicksNS), 0 if not yet
 	int width, height;
 	bool reloadModels;						// F8: load Models/*.glb again before the next picture
 	bool modelViewer;						// --model-viewer: the car on a turntable, not the game
@@ -415,7 +423,8 @@ struct GpuRenderer : public IRenderer
 		carBuiltSuperLeague( false ), trackBuiltFor( -2 ), trackBuiltSuperLeague( false ), sampler( NULL ),
 		vertexBuffer( NULL ), indexBuffer( NULL ), transfer( NULL ), vertexCapacity( 0 ), indexCapacity( 0 ),
 		textEngine( NULL ), textItemCount( 0 ), spritePipeline( NULL ), spriteBuffer( NULL ),
-		spriteTransfer( NULL ), spriteCount( 0 ), width( 800 ), height( 480 ),
+		spriteTransfer( NULL ), spriteCount( 0 ), dustPipeline( NULL ), sparkPipeline( NULL ), particleBuffer( NULL ),
+		particleTransfer( NULL ), particleTime( 0 ), width( 800 ), height( 480 ),
 		reloadModels( false ), modelViewer( false )
 	{
 		FontLines noFont;
@@ -461,6 +470,11 @@ struct GpuRenderer : public IRenderer
 			printf( "The hi-res renderer can't make its pipelines: %s\n", SDL_GetError() );
 			exit( 1 );
 		}
+		if (!CreateParticles())
+		{
+			printf( "The hi-res renderer can't make its sparks and dust: %s\n", SDL_GetError() );
+			exit( 1 );
+		}
 		if (!TTF_WasInit() && !TTF_Init())
 		{
 			printf( "TTF_Init: %s\n", SDL_GetError() );
@@ -487,6 +501,10 @@ struct GpuRenderer : public IRenderer
 		CloseFont( largeFont );
 		if (spritePipeline) SDL_ReleaseGPUGraphicsPipeline( device, spritePipeline );
 		if (spriteBuffer) SDL_ReleaseGPUBuffer( device, spriteBuffer );
+		if (dustPipeline) SDL_ReleaseGPUGraphicsPipeline( device, dustPipeline );
+		if (sparkPipeline) SDL_ReleaseGPUGraphicsPipeline( device, sparkPipeline );
+		if (particleBuffer) SDL_ReleaseGPUBuffer( device, particleBuffer );
+		if (particleTransfer) SDL_ReleaseGPUTransferBuffer( device, particleTransfer );
 		if (spriteTransfer) SDL_ReleaseGPUTransferBuffer( device, spriteTransfer );
 		if (textEngine) TTF_DestroyGPUTextEngine( textEngine );
 		if (transfer) SDL_ReleaseGPUTransferBuffer( device, transfer );
@@ -617,7 +635,9 @@ struct GpuRenderer : public IRenderer
 			sampleCount = SDL_GPU_SAMPLECOUNT_4;
 	}
 
-	SDL_GPUGraphicsPipeline *CreateSolidPipeline( SDL_GPUShader *vs, SDL_GPUShader *fs, bool depthTest, bool depthWrite )
+	// blend: how it goes over what's behind it, or NULL to cover it
+	SDL_GPUGraphicsPipeline *CreateSolidPipeline( SDL_GPUShader *vs, SDL_GPUShader *fs, bool depthTest, bool depthWrite,
+												  const SDL_GPUColorTargetBlendState *blend = NULL )
 	{
 		SDL_GPUVertexBufferDescription buffer;
 		SDL_zero( buffer );
@@ -637,6 +657,8 @@ struct GpuRenderer : public IRenderer
 		SDL_GPUColorTargetDescription target;
 		SDL_zero( target );
 		target.format = SDL_GetGPUSwapchainTextureFormat( device, window );
+		if (blend)
+			target.blend_state = *blend;
 
 		SDL_GPUGraphicsPipelineCreateInfo info;
 		SDL_zero( info );
@@ -657,6 +679,107 @@ struct GpuRenderer : public IRenderer
 		info.target_info.has_depth_stencil_target = true;
 		info.target_info.depth_stencil_format = depthFormat;
 		return SDL_CreateGPUGraphicsPipeline( device, &info );
+	}
+
+	// Sparks and dust: drawn with solid.vert (ParticleVertex is laid out as SolidVertex), from a buffer
+	// filled each picture
+	bool CreateParticles( void )
+	{
+		static_assert( sizeof(ParticleVertex) == sizeof(SolidVertex), "ParticleVertex must be laid out as SolidVertex" );
+		SDL_GPUBufferCreateInfo bufferInfo;
+		SDL_zero( bufferInfo );
+		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+		bufferInfo.size = MAX_PARTICLE_VERTICES * sizeof(ParticleVertex);
+		particleBuffer = SDL_CreateGPUBuffer( device, &bufferInfo );
+		SDL_GPUTransferBufferCreateInfo transferInfo;
+		SDL_zero( transferInfo );
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = bufferInfo.size;
+		particleTransfer = SDL_CreateGPUTransferBuffer( device, &transferInfo );
+
+		SDL_GPUShader *vs = CreateGpuShader( device, "solid_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
+		SDL_GPUShader *fs = CreateGpuShader( device, "particle_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
+		if (vs && fs)
+		{
+			SDL_GPUColorTargetBlendState over;
+			SDL_zero( over );
+			over.enable_blend = true;
+			over.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+			over.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+			over.color_blend_op = SDL_GPU_BLENDOP_ADD;
+			over.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			over.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+			over.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+			SDL_GPUColorTargetBlendState added = over;
+			added.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			added.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			added.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			added.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			dustPipeline = CreateSolidPipeline( vs, fs, true, false, &over );
+			sparkPipeline = CreateSolidPipeline( vs, fs, true, false, &added );
+		}
+		if (vs) SDL_ReleaseGPUShader( device, vs );
+		if (fs) SDL_ReleaseGPUShader( device, fs );
+		return particleBuffer && particleTransfer && dustPipeline && sparkPipeline;
+	}
+
+	// Move the sparks and dust on to now, and copy their shapes to the GPU. Returns how many vertices,
+	// and in dust how many of them are the dust's
+	Uint32 UpdateParticles( SDL_GPUCommandBuffer *cmd, const GameState &state, bool racing, const glm::mat4 &playerModel,
+							const glm::mat4 &view, Uint32 *dust )
+	{
+		*dust = 0;
+		Uint64 now = SDL_GetTicksNS();
+		const GameSteps &steps = RecentGameSteps();
+		if (!racing || modelViewer || (steps.known && steps.player_cut))
+		{
+			particles.Clear();
+			particleTime = now;
+			return 0;
+		}
+		float seconds = particleTime ? static_cast<float>( (now - particleTime) / 1e9 ) : 0.0f;
+		particleTime = now;
+		if (state.race.paused)
+			seconds = 0.0f;
+		seconds *= state.race.speed > 0.0f ? state.race.speed : 1.0f;
+		// The edge, from the step the game decided it in: it's cleared after each step
+		int side = steps.known ? steps.latest.player.edge_side : state.player.edge_side;
+		particles.Update( seconds, state.player.sparks, state.player.spark_ferocity, side, playerModel, carModel.wheelCentre, CAR_GROUND );
+		if (particles.Empty())
+			return 0;
+
+		Uint32 count = particles.Build( particleVertices, view, dust );
+		Uint32 size = count * sizeof(ParticleVertex);
+		memcpy( SDL_MapGPUTransferBuffer( device, particleTransfer, true ), particleVertices, size );
+		SDL_UnmapGPUTransferBuffer( device, particleTransfer );
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass( cmd );
+		SDL_GPUTransferBufferLocation from = { particleTransfer, 0 };
+		SDL_GPUBufferRegion to = { particleBuffer, 0, size };
+		SDL_UploadToGPUBuffer( copy, &from, &to, true );
+		SDL_EndGPUCopyPass( copy );
+		return count;
+	}
+
+	void DrawParticles( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, Uint32 count, Uint32 dust )
+	{
+		if (!count)
+			return;
+		SolidUniforms u = { viewProjection, glm::mat4( 1.0f ) };
+		SDL_GPUBufferBinding vb = { particleBuffer, 0 };
+		if (dust)
+		{
+			SDL_BindGPUGraphicsPipeline( pass, dustPipeline );
+			SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+			SDL_BindGPUVertexBuffers( pass, 0, &vb, 1 );
+			SDL_DrawGPUPrimitives( pass, dust, 1, 0, 0 );
+		}
+		if (count > dust)
+		{
+			SDL_BindGPUGraphicsPipeline( pass, sparkPipeline );
+			SDL_PushGPUVertexUniformData( cmd, 0, &u, sizeof(u) );
+			SDL_BindGPUVertexBuffers( pass, 0, &vb, 1 );
+			SDL_DrawGPUPrimitives( pass, count - dust, 1, dust, 0 );
+		}
 	}
 
 	bool CreateSolidPipelines( void )
@@ -2048,6 +2171,10 @@ struct GpuRenderer : public IRenderer
 			DrawShadowMap( cmd, shadowCockpitMap, sunCockpit, cockpitParts, cockpitCount, false );
 		}
 
+		// The sparks and dust, moved on and copied to the GPU before the picture is drawn
+		Uint32 dustVertices = 0;
+		Uint32 particleVertexCount = UpdateParticles( cmd, state, poses.racing, playerModel, poses.view, &dustVertices );
+
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -2128,6 +2255,8 @@ struct GpuRenderer : public IRenderer
 				DrawFlames( pass, cmd, carFlame, viewProjection, playerModel );
 			}
 		}
+
+		DrawParticles( cmd, pass, viewProjection, particleVertexCount, dustVertices );
 
 		if (inCockpit)
 		{

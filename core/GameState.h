@@ -67,6 +67,9 @@ struct PlayerView
 	bool accelerating;					// the accelerator is down (accelerate)
 	int edge_side;						// the track edge a wheel has just gone over: -1 left, 1 right, 0 neither
 										// (which_side_byte; set only on the ticks the car moves)
+	int sparks;							// what the classic picture draws for the latest physics step (Car.cpp):
+										// 0 nothing, 1 sparks (scraping an edge, or dragging wrecked), 2 dust clouds
+	long spark_ferocity;				// how fierce: from the speed, 1 to 50 for sparks, up to 16 for dust
 };
 
 struct RaceView

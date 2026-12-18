@@ -11,6 +11,7 @@
 #include "Car_Behaviour.h"
 #include "Opponent_Behaviour.h"
 #include "core/GameState.h"
+#include "Car.h"
 
 #include <math.h>
 
@@ -61,6 +62,7 @@ const GameState &CurrentGameState( void )
 	state.player.on_road = onRoad != 0;
 	state.player.accelerating = accelerate != 0;
 	state.player.edge_side = PlayerEdgeSide();
+	state.player.sparks = SparksShown( &state.player.spark_ferocity );
 
 	state.opponent.id = opponentsID;
 	state.opponent.piece = opponents_current_piece;
