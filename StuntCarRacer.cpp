@@ -2661,10 +2661,14 @@ void GameKeyDown( UINT key, bool repeat )
 		break;
 
 	case SDLK_END:
+		if (MenuKeyDown( keyPress, MENU_BACK ))
+			break;
 		lastInput |= KEY_P1_BRAKE;
 		break;
 
 	case SDLK_PAGEDOWN:
+		if (MenuKeyDown( keyPress, MENU_CHOOSE ))
+			break;
 		lastInput |= KEY_P1_ACCEL;
 		break;
 #else

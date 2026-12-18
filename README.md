@@ -14,11 +14,11 @@ This README calls the builds that use SDL2 "SDL2 builds".
 | | Windows | macOS | Linux, SDL2 | Linux, SDL 1.2 | Web |
 | --- | --- | --- | --- | --- | --- |
 | Resizable window | Yes | Yes | Yes | No | Yes |
-| Gamepad | Yes | Yes | Yes | No | Yes (untested) |
-| Gamepad in the menus | Yes (untested) | Yes | Yes | No | Yes (untested) |
-| Gamepad D-pad for turning | No | Yes | Yes | No | Yes (untested) |
+| Gamepad | Yes | Yes | Yes | No | Yes |
+| Gamepad in the menus | Yes (untested) | Yes | Yes | No | Yes |
+| Gamepad D-pad for turning | No | Yes | Yes | No | Yes |
 | Smooth drawing | No | Yes | Yes | No | No |
-| Sound volume | No | Yes | Yes | Yes | Yes (untested) |
+| Sound volume | No | Yes | Yes | Yes | Yes |
 | Settings are saved | Yes (untested) | Yes | Yes | Yes | No |
 
 The other platforms (Pandora, Pyra, ODROID, CHIP) use SDL 1.2 by default.
@@ -83,12 +83,16 @@ emcmake cmake -S . -B build-emscripten -DSTUNT_PLATFORM=EMSCRIPTEN
 cmake --build build-emscripten
 ```
 
-The web build is written to `docs/index.html`. gl4es is expected at `../gl4es`;
+The web build is written to `docs/index.html`; the build creates that directory
+itself, and nothing is committed there. gl4es is expected at `../gl4es`;
 override this with `-DSTUNT_GL4ES_DIR=<path>`.
 
 You can play the Emscripten version, built using
 [gl4es](https://github.com/ptitSeb/gl4es) here:
 [Web version](http://ptitseb.github.io/stuntcarremake/)
+
+The published page is built by the workflow on master and deployed to GitHub
+Pages, so it is not a file of this repository.
 
 Some code (the OpenAL part) come from Forsaken/ProjectX port by chino.
 
