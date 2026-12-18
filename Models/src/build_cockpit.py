@@ -111,6 +111,28 @@ def build_display(mats, panel_fn, dw_cm, vy0, vy1):
     return create_mesh_object("display", bm, mats["display"], smooth=False)
 
 
+# The labels under the middle of two dials, as glowing strokes (in cm, x to the right, y up, from
+# the dial's middle; its marks are 1.46 to 1.85 out): "RPM" on the rev counter, two mountain peaks on
+# the altimeter. The same as in render/gpu/cockpit_model.cpp.
+def _letters():
+    out = []
+    y0, y1, ym, w, gap = -1.35, -0.75, -1.05, 0.38, 0.14
+    x = -(3 * w + 2 * gap) / 2
+    r0, r1 = x, x + w					# R
+    out += [((r0, y0), (r0, y1)), ((r0, y1), (r1, y1)), ((r1, y1), (r1, ym)), ((r1, ym), (r0, ym)), ((r0 + 0.12, ym), (r1, y0))]
+    p0, p1 = r1 + gap, r1 + gap + w		# P
+    out += [((p0, y0), (p0, y1)), ((p0, y1), (p1, y1)), ((p1, y1), (p1, ym)), ((p1, ym), (p0, ym))]
+    m0, m1 = p1 + gap, p1 + gap + w		# M
+    mc = (m0 + m1) / 2
+    out += [((m0, y0), (m0, y1)), ((m0, y1), (mc, ym)), ((mc, ym), (m1, y1)), ((m1, y1), (m1, y0))]
+    return out
+
+
+REVS_LABEL = _letters()
+HEIGHT_LABEL = [((-0.8, -1.35), (-0.3, -0.7)), ((-0.3, -0.7), (0.05, -1.08)), ((0.05, -1.08), (0.35, -0.85)),
+                ((0.35, -0.85), (0.8, -1.35)), ((-0.8, -1.35), (0.8, -1.35))]
+
+
 def build_cockpit_body(mats):
     """Build all static cockpit meshes (cage, scuttle, dash, gauges, steering wheel, V8 & headers)."""
     parts = []
@@ -287,6 +309,19 @@ def build_cockpit_body(mats):
                     box.data.transform(place @ Matrix.Rotation(math.radians(angle), 4, "Z"))
                     parts.append(box)
 
+                def stroke(name, a, b, half_width=0.00035):
+                    # a glowing line on the dial's face from a to b (x to the right, y up, from its middle)
+                    dx, dy = b[0] - a[0], b[1] - a[1]
+                    length = math.hypot(dx, dy)
+                    box = create_rounded_box(name, (0.0, 0.0, 0.0064), (half_width, length / 2 + half_width, 0.0003), 0.0001, mats["glow_marks"], segments=1)
+                    box.data.transform(place @ Matrix.Translation((-(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.0)) @ Matrix.Rotation(math.atan2(dx, dy), 4, "Z"))
+                    parts.append(box)
+
+                def label(name, strokes):
+                    # strokes in cm, as DIAL_LABEL_* in render/gpu/cockpit_model.cpp
+                    for i, (a, b) in enumerate(strokes):
+                        stroke(f"{name}_{i}", (a[0] / 100, a[1] / 100), (b[0] / 100, b[1] / 100))
+
                 name = needles[(s, k)]
                 if name == "speed_needle":
                     on_dial("SpeedMark_1", 0.0, 0.0158, 0.0014, 0.0026, "glow_green")
@@ -299,10 +334,12 @@ def build_cockpit_body(mats):
                     for m in range(10):		# from no revs, three-eighths of a turn left, to the same right
                         angle = -135 + m * 30
                         on_dial(f"RevsMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_red" if m >= 8 else "glow_marks", angle)
+                    label("RevsLabel", REVS_LABEL)
                 else:
                     on_dial("HeightMark_0", 0.0, 0.0158, 0.0014, 0.0026, "glow_amber")
                     for m in range(1, 10):	# every 2 m or so
                         on_dial(f"HeightMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", m * 36)
+                    label("HeightLabel", HEIGHT_LABEL)
 
                 needle = create_rounded_box(name, (0.0, 0.0058, 0.0), (0.0011, 0.0088, 0.0006), 0.0004, mats["glow_needle"], segments=1)
                 needle.matrix_world = Matrix.Translation(at + panel_n * 0.0074) @ face
