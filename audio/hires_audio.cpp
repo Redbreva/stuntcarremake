@@ -47,6 +47,17 @@ const float REVS_FULL = 4782.0f, RPM_IDLE = 850.0f, RPM_TOP = 6400.0f;
 // how long a sound the game repeats every frame (scraping, running off the track) lasts after its
 // last call, in the game's frames
 const int HOLD_FRAMES = 2;
+// The game calls the scrape only once each picture, every frame gap (6 ticks at normal speed), but
+// the scene is set every tick: held for 2, the scrape was on a third of the time and never reached
+// its full loudness. It is held for a whole frame gap and one tick more.
+int ScrapeHoldTicks( void )
+{
+	float speed = CurrentGameState().race.speed;		// DEFAULT_FRAME_GAP / frame gap: 6 wherever these sounds are
+	int gap = speed > 0.0f ? static_cast<int>( lroundf( 6.0f / speed ) ) : 6;
+	return gap + 1;
+}
+// below this speed (of SPEED_FULL) the gravel under the wheels fades out, to nothing when the car stops
+const float OFFROAD_STILL = 0.1f;
 // sideways speed (player_x_speed) where a skid starts to be heard, and where it is loudest
 const float SLIDE_START = 1800.0f, SLIDE_FULL = 7000.0f;
 // The opponent's revs are worked out from its speed as the game does the player's on the road
@@ -75,6 +86,7 @@ struct HiresAudio : public IAudio
 	// on the game's side only
 	long volume[SOUND_COUNT];
 	int scrapeFrames, offRoadFrames;
+	float scrapeSide;				// the edge being scraped: -1 left, 1 right, 0 neither (the car scraping on its body)
 	bool engineOn;
 
 	ALuint source, buffers[BUFFERS];
@@ -84,7 +96,7 @@ struct HiresAudio : public IAudio
 	std::vector<short> recording;
 	const char *recordTo;
 
-	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ),
+	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ), scrapeSide( 0 ),
 		engineOn( false ), source( 0 ), streaming( false ), running( false ), heard( true ), recordTo( getenv( "STUNT_AUDIO_RECORD" ) )
 	{
 		memset( &scene, 0, sizeof(scene) );
@@ -251,7 +263,12 @@ struct HiresAudio : public IAudio
 		s.speed = static_cast<float>(p.speed) / SPEED_FULL;
 		s.speed = s.speed > 1.0f ? 1.0f : s.speed;
 		s.scrape = scrapeFrames > 0 ? 0.5f + 0.5f * s.speed : 0.0f;
-		s.offRoad = offRoadFrames > 0 ? 0.4f + 0.6f * s.speed : 0.0f;
+		s.scrapeSide = scrapeSide;
+		// Off the track the game stops the car dead within a second, then it waits on the ground to be
+		// put back, still "running off the track": a car standing still makes no gravel noise.
+		float moving = fabsf( s.speed ) / OFFROAD_STILL;
+		moving = moving > 1.0f ? 1.0f : moving;
+		s.offRoad = offRoadFrames > 0 ? (0.4f + 0.6f * s.speed) * moving : 0.0f;
 		if (scrapeFrames > 0) scrapeFrames--;
 		if (offRoadFrames > 0) offRoadFrames--;
 		if (!s.engineOn)
@@ -272,7 +289,10 @@ struct HiresAudio : public IAudio
 		case SOUND_SMASH:    Fire( EFFECT_SMASH, 1.0f ); break;
 		case SOUND_CREAK:    Fire( EFFECT_CREAK, VolumeToStrength( volume[id] ) ); break;
 		case SOUND_HITCAR:   Fire( EFFECT_HIT_CAR, 1.0f ); break;
-		case SOUND_WRECK:    scrapeFrames = HOLD_FRAMES; break;		// sparks: scraping along the edge
+		case SOUND_WRECK:		// sparks: scraping along the edge, or on the car's body when it is wrecked
+			scrapeFrames = ScrapeHoldTicks();
+			scrapeSide = static_cast<float>( CurrentGameState().player.edge_side );	// the track's edge, not the car's
+			break;
 		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
 		default:
 			if (IsEngine( id ))

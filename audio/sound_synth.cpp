@@ -26,6 +26,20 @@ const float LANDING_REPEAT = 0.25f, LANDING_REPEAT_STRENGTH = 0.3f;
 // How loud each knock is, against the engine
 const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 2.3f, 2.0f, 1.25f };
 
+// Scraping along the edge: a metal rasp, made of four bands of noise (a rumble, the body, grit
+// and rasp) and sparks crackling. The metal catches and slips: "grabs" come more often the faster
+// the car goes, each dying away over a few milliseconds. The levels were worked out for test recordings
+// (Mark chose the brightest of three, 2026-12-18) for about this share of the sound in each band:
+// 10% under 200 Hz, 27% to 800, 30% to 2 kHz, 30% to 5 kHz and 3% sparks.
+const float SCRAPE_RUMBLE = 1.417f, SCRAPE_BODY = 1.519f, SCRAPE_GRIT = 1.211f, SCRAPE_RASP = 1.408f,
+	SCRAPE_SPARKS = 0.431f;
+const float SCRAPE_GRABS_SLOW = 120.0f, SCRAPE_GRABS_FAST = 620.0f;	// a second
+const float SCRAPE_GRAB_TIME = 0.005f;		// s for a grab to die away
+const float SCRAPE_BETWEEN = 0.2f;			// how much grinding goes on between the grabs
+// It is heard from the side of the edge being scraped, though not in one ear only; and it moves
+// across over this long (s), so a change of side doesn't click
+const float SCRAPE_SIDE = 0.7f, SCRAPE_PAN_TIME = 0.05f;
+
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
 
@@ -41,12 +55,18 @@ const float OPPONENT_BRIGHT = 7000.0f, OPPONENT_DULL = 500.0f;
 // real is heard in one ear only
 const float OPPONENT_SIDE = 0.75f;
 
-// side: -1 to 1
-void Sides( float side, float *left, float *right )
+// side: -1 to 1, all the way to one side; 1 on each side in the middle
+void Pan( float side, float *left, float *right )
 {
-	float angle = (side * OPPONENT_SIDE + 1.0f) * PI / 4.0f;
+	float angle = (side + 1.0f) * PI / 4.0f;
 	*left = cosf( angle ) * 1.41421356f;
 	*right = sinf( angle ) * 1.41421356f;
+}
+
+// the opponent: side -1 to 1
+void Sides( float side, float *left, float *right )
+{
+	Pan( side * OPPONENT_SIDE, left, right );
 }
 
 float Ease( float now, float target, float dt )
@@ -74,8 +94,9 @@ float SoundSynth::Band::Step( float in )
 SoundSynth::SoundSynth( float sampleRate )
 	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), opponent( sampleRate, 4001 ),
 	  engineLevel( 0.0f ), opponentLevel( 0.0f ), opponentMuffle( 0.0f ), sinceLanding( 1.0f ),
-	  skidWobble( 0 ), skidRough( 0 ), scrapeLp( 0 ), scrapeLp2( 0 ), sparkLp( 0 ), offLp1( 0 ), offLp2( 0 ),
-	  gravelLp( 0 ), windLp1( 0 ), windLp2( 0 )
+	  skidWobble( 0 ), skidRough( 0 ), offLp1( 0 ), offLp2( 0 ), gravelLp( 0 ), windLp1( 0 ), windLp2( 0 ),
+	  scrapeGrab( 0 ), scrapeRumble1( 0 ), scrapeRumble2( 0 ), scrapeTop1( 0 ), scrapeTop2( 0 ),
+	  scrapePan( 0 ), scrapePanBefore( 0 )
 {
 	memset( &target, 0, sizeof(target) );
 	target.rpm = target.opponentRpm = 850.0f;
@@ -85,6 +106,10 @@ SoundSynth::SoundSynth( float sampleRate )
 		voices[i].active = false;
 	skidBand.low = skidBand.band = 0.0f;
 	skidBand.Set( 1100.0f, 1.2f, rate );
+	Band *scrapeBands[] = { &scrapeBody, &scrapeGrit, &scrapeRasp, &scrapeSparks };
+	for (Band *b : scrapeBands)
+		b->low = b->band = 0.0f;
+	scrapeSparks.Set( 6500.0f, 0.7f, rate );
 }
 
 float SoundSynth::Noise( void )
@@ -244,6 +269,10 @@ void SoundSynth::Render( float *out, int count )
 
 	// the engine: set once a block; it eases on its own
 	engine.Set( target.rpm, target.throttle );
+	const float grabFade = expf( -dt / SCRAPE_GRAB_TIME );
+	const float panFollow = 1.0f - expf( -dt / SCRAPE_PAN_TIME );
+	if (static_cast<int>(scrapeOut.size()) < count)
+		scrapeOut.resize( count );
 
 	for (int i = 0; i < count; i++)
 	{
@@ -254,6 +283,8 @@ void SoundSynth::Render( float *out, int count )
 		engineLevel = Ease( engineLevel, target.engineOn ? 1.0f : 0.0f, dt );
 
 		float mix = 0.0f;
+		scrapeOut[i] = 0.0f;
+		scrapePan += (target.scrapeSide * SCRAPE_SIDE - scrapePan) * panFollow;
 
 		// the tyres sliding: a broad band of noise, a hiss with a little squeal in it but no clear
 		// note, its loudness rough and its centre drifting
@@ -266,16 +297,30 @@ void SoundSynth::Render( float *out, int count )
 			mix += hiss * (0.7f + 0.6f * skidRough) * now.skid * 0.26f;
 		}
 
-		// scraping along the edge: grinding noise, and sparks crackling
+		// scraping along the edge: a metal rasp, and sparks crackling
 		if (now.scrape > 0.001f)
 		{
-			float n = Noise();
-			scrapeLp += (n - scrapeLp) * (0.25f + 0.4f * now.speed);
-			float grind = n - scrapeLp;		// the higher part
-			float crackle = (Noise() > 0.985f - 0.01f * now.speed) ? Noise() * 3.0f : 0.0f;
-			scrapeLp2 += (grind - scrapeLp2) * 0.5f;		// the top taken off, so it doesn't hiss
-			sparkLp += (crackle - sparkLp) * 0.4f;
-			mix += (scrapeLp2 * 0.3f + sparkLp * 0.08f) * now.scrape * 0.5f;
+			float grabs = SCRAPE_GRABS_SLOW + (SCRAPE_GRABS_FAST - SCRAPE_GRABS_SLOW) * now.speed;
+			if (0.5f * (Noise() + 1.0f) < grabs * dt)
+			{
+				float u = 0.5f * (Noise() + 1.0f), grab = 0.4f + 0.6f * u * u;
+				if (grab > scrapeGrab) scrapeGrab = grab;
+			}
+			scrapeGrab *= grabFade;
+			float rough = SCRAPE_BETWEEN + (1.0f - SCRAPE_BETWEEN) * scrapeGrab;
+			scrapeBody.Set( 450.0f + 350.0f * now.speed, 0.8f, rate );
+			scrapeGrit.Set( 1100.0f + 500.0f * now.speed, 0.9f, rate );
+			scrapeRasp.Set( 2800.0f + 900.0f * now.speed, 1.0f, rate );
+			scrapeRumble1 += (Noise() - scrapeRumble1) * 0.02f;
+			scrapeRumble2 += (scrapeRumble1 - scrapeRumble2) * 0.02f;
+			float crackle = (Noise() > 0.992f - 0.006f * now.speed) ? Noise() : 0.0f;
+			float grind = scrapeRumble2 * (0.6f + 0.4f * rough) * SCRAPE_RUMBLE
+				+ scrapeBody.Step( Noise() ) * rough * SCRAPE_BODY
+				+ scrapeGrit.Step( Noise() ) * rough * SCRAPE_GRIT
+				+ scrapeRasp.Step( Noise() ) * scrapeGrab * SCRAPE_RASP;
+			scrapeTop1 += (grind - scrapeTop1) * 0.43f;		// the top taken off (4 kHz), so it doesn't fizz
+			scrapeTop2 += (scrapeTop1 - scrapeTop2) * 0.43f;
+			scrapeOut[i] = (scrapeTop2 + scrapeSparks.Step( crackle ) * SCRAPE_SPARKS) * now.scrape;
 		}
 
 		// off the track: a low rumble, and gravel
@@ -311,9 +356,19 @@ void SoundSynth::Render( float *out, int count )
 	if (engineGain > 0.0005f)
 		engine.Render( out, count, engineGain );
 
-	// the same on both sides, and then the opponent on its own side
+	// the same on both sides, and then the scrape and the opponent on their own sides
 	for (int i = count - 1; i >= 0; i--)
 		out[i * 2] = out[i * 2 + 1] = out[i];
+	float fromLeft, fromRight, toLeft, toRight;
+	Pan( scrapePanBefore, &fromLeft, &fromRight );
+	Pan( scrapePan, &toLeft, &toRight );
+	for (int i = 0; i < count; i++)
+	{
+		float f = static_cast<float>( i + 1 ) / count;	// across the block from the last one's side to this one's
+		out[i * 2] += scrapeOut[i] * (fromLeft + (toLeft - fromLeft) * f);
+		out[i * 2 + 1] += scrapeOut[i] * (fromRight + (toRight - fromRight) * f);
+	}
+	scrapePanBefore = scrapePan;
 	RenderOpponent( out, count );
 
 	// a gentle limit, so a crash over the engine doesn't clip
