@@ -2,9 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Redbreva
 // Sparks and dust (render/gpu/particles.cpp), on flat shapes facing the camera. The normal carries
 // where on the shape a point is instead of a normal: x across (-1 to 1), y along or up (-1 to 1),
-// z which: below 0 a spark, otherwise a dust cloud and its own number (0 to 1) for its billows.
+// z which: below 0 a spark, 2 a shadow under a car, otherwise a dust cloud and its own number (0 to
+// 1) for its billows.
 //   Sparks: a streak, hot at its head, added to what's behind it (vertex colour: already faded).
 //   Dust: a soft round cloud, billowing, lit from above, laid over what's behind it.
+//   Shadow: soft and dark, darkest in the middle, lying on the road under a car (gpu_renderer.cpp,
+//   ContactShadows), laid over it.
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
@@ -25,6 +28,13 @@ void main()
 		float along = clamp(1.0 - (at.y + 1.0) * 0.5, 0.0, 1.0);	// hot at the head (y -1), fading to the tail
 		float amount = across * across * (0.25 + 0.75 * along);
 		outColour = vec4(inColour.rgb * inColour.a * amount, 1.0);
+		return;
+	}
+
+	if (inNormal.z > 1.5)
+	{
+		float shade = 1.0 - smoothstep(0.2, 1.0, length(at));
+		outColour = vec4(0.0, 0.0, 0.0, shade * shade * inColour.a);
 		return;
 	}
 

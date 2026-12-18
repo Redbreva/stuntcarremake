@@ -70,6 +70,10 @@ struct PlayerView
 	int sparks;							// what the classic picture draws for the latest physics step (Car.cpp):
 										// 0 nothing, 1 sparks (scraping an edge, or dragging wrecked), 2 dust clouds
 	long spark_ferocity;				// how fierce: from the speed, 1 to 50 for sparks, up to 16 for dust
+	long wheel_depth[3];				// how far below the road the wheels are, as drawn: front left, front
+										// right, rear (between the back wheels); 16 to a drawing unit, below 0
+										// above it. The game's only suspension (PlayerWheelDepths)
+	bool wheels_broken;					// wrecked: the wheels are lowered, so the car sits on the road
 };
 
 struct RaceView

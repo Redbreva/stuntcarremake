@@ -24,6 +24,24 @@ long PlayerSteering( void )
 	return left_right_value;
 }
 
+// For the hi-res picture: how far each of the car's three wheel points (front left, front right and
+// the rear, between the back wheels) is below the road, as the physics finds it (road height less
+// the wheel's height, 16 to a drawing unit; below 0 above the road). The road pushes back on them:
+// that is the car's only suspension, so the wheels sink into the road, by a lot on a hard landing.
+// drawn_y: where the car is drawn (player1_y). LimitViewpointY may have drawn it higher than the
+// physics has it, keeping the view out of the road; the depths are from there.
+// broken: wrecked, the wheels lowered by wreck_wheel_height_reduction
+void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken )
+{
+	long raised = ((-drawn_y / LOCAL_Y_FACTOR) - player_y) >> 8;
+	if (raised < 0)
+		raised = 0;
+	depth[0] = front_left_road_height - front_left_actual_height - raised;
+	depth[1] = front_right_road_height - front_right_actual_height - raised;
+	depth[2] = rear_road_height - rear_actual_height - raised;
+	*broken = WRECKED;
+}
+
 bool PlayerOnChains( void )
 {
 	return on_chains != 0;

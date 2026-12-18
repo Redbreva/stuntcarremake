@@ -24,6 +24,7 @@
 #endif
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include "render/IRenderer.h"
 #include "render/camera.h"
@@ -49,6 +50,26 @@ namespace {
 // height was found by eye, side on, on a flat straight.
 const float OPPONENT_LIFT = CAR_HEIGHT / 4 - 10.0f;
 const float PLAYER_LIFT = 50.0f;
+// The game's only suspension is its wheels sinking into the road (GameState: player.wheel_depth).
+// Drawn as suspension instead: the body where the game has it, each wheel on the road under it
+// (the road as drawn, found in its triangles), risen towards the body up to SUSPENSION_TRAVEL or
+// hanging down up to WHEEL_DROOP. Beyond the travel the whole car is lifted, so a hard landing
+// bottoms out instead of going through the road (and the outside camera with it). The physics'
+// depths, less REST_DEPTH (how far they sink standing), say which surface is the road, and stand in
+// for it where none is found. A wrecked car's wheels go further up, as the game lowers it onto the road.
+const float REST_DEPTH = 20.0f;
+const float SUSPENSION_TRAVEL = 30.0f;
+const float WHEEL_DROOP = 10.0f;
+// The outside view's camera turns with the car (CalcGameViewpoint), so with the car nose up or on
+// its back it can go below the road. It's kept at least this far above it.
+// Lifted, it turns towards the car, fully once lifted CAMERA_AIM: else it can see only sky.
+const float CAMERA_CLEARANCE = 30.0f, CAMERA_AIM = 60.0f;
+// The soft shadows right under a car, where the sun's shadow doesn't reach: how dark under the body
+// and a tyre, and how high off the road they've gone
+const float BODY_SHADOW = 0.45f, TYRE_SHADOW = 0.6f, SHADOW_FADE = 80.0f;
+const unsigned SHADOW_VERTICES = 2 * 5 * 6;		// two cars, a body and four tyres each
+const float WRECK_DROP = 32.0f;				// wreck_wheel_height_reduction (0x200), in drawing units
+const float WHEEL_DEPTH_UNITS = 16.0f;		// the physics' heights to a drawing unit
 
 // Colours, as 0xRRGGBB
 // The ground: the classic ground colour (SCR_BASE_COLOUR + 13, 0x777755), made greener: grass in a heatwave
@@ -410,7 +431,10 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUGraphicsPipeline *sparkPipeline;			// added to what's behind, no depth written
 	SDL_GPUBuffer *particleBuffer;
 	SDL_GPUTransferBuffer *particleTransfer;
-	ParticleVertex particleVertices[MAX_PARTICLE_VERTICES];
+	ParticleVertex particleVertices[MAX_PARTICLE_VERTICES + SHADOW_VERTICES];	// contact shadows, then dust, then sparks
+	// The road's surface, from the track's triangles, for finding the road under the wheels and the camera
+	struct RoadTriangle { glm::vec3 a, b, c; float minX, maxX, minZ, maxZ; };
+	std::vector<RoadTriangle> roadSurface;
 	Uint64 particleTime;							// when they were last moved (SDL_GetTicksNS), 0 if not yet
 	int width, height;
 	bool reloadModels;						// F8: load Models/*.glb again before the next picture
@@ -689,7 +713,7 @@ struct GpuRenderer : public IRenderer
 		SDL_GPUBufferCreateInfo bufferInfo;
 		SDL_zero( bufferInfo );
 		bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-		bufferInfo.size = MAX_PARTICLE_VERTICES * sizeof(ParticleVertex);
+		bufferInfo.size = (MAX_PARTICLE_VERTICES + SHADOW_VERTICES) * sizeof(ParticleVertex);
 		particleBuffer = SDL_CreateGPUBuffer( device, &bufferInfo );
 		SDL_GPUTransferBufferCreateInfo transferInfo;
 		SDL_zero( transferInfo );
@@ -725,8 +749,9 @@ struct GpuRenderer : public IRenderer
 
 	// Move the sparks and dust on to now, and copy their shapes to the GPU. Returns how many vertices,
 	// and in dust how many of them are the dust's
+	// shadows: the contact shadows already at the start of particleVertices, drawn with the dust
 	Uint32 UpdateParticles( SDL_GPUCommandBuffer *cmd, const GameState &state, bool racing, const glm::mat4 &playerModel,
-							const glm::mat4 &view, Uint32 *dust )
+							const glm::mat4 &view, Uint32 shadows, Uint32 *dust )
 	{
 		*dust = 0;
 		Uint64 now = SDL_GetTicksNS();
@@ -735,7 +760,8 @@ struct GpuRenderer : public IRenderer
 		{
 			particles.Clear();
 			particleTime = now;
-			return 0;
+			*dust = shadows;
+			return Upload( cmd, shadows );
 		}
 		float seconds = particleTime ? static_cast<float>( (now - particleTime) / 1e9 ) : 0.0f;
 		particleTime = now;
@@ -745,10 +771,17 @@ struct GpuRenderer : public IRenderer
 		// The edge, from the step the game decided it in: it's cleared after each step
 		int side = steps.known ? steps.latest.player.edge_side : state.player.edge_side;
 		particles.Update( seconds, state.player.sparks, state.player.spark_ferocity, side, playerModel, carModel.wheelCentre, CAR_GROUND );
-		if (particles.Empty())
-			return 0;
+		Uint32 count = shadows;
+		if (!particles.Empty())
+			count += particles.Build( particleVertices + shadows, view, dust );
+		*dust += shadows;
+		return Upload( cmd, count );
+	}
 
-		Uint32 count = particles.Build( particleVertices, view, dust );
+	Uint32 Upload( SDL_GPUCommandBuffer *cmd, Uint32 count )
+	{
+		if (!count)
+			return 0;
 		Uint32 size = count * sizeof(ParticleVertex);
 		memcpy( SDL_MapGPUTransferBuffer( device, particleTransfer, true ), particleVertices, size );
 		SDL_UnmapGPUTransferBuffer( device, particleTransfer );
@@ -1085,9 +1118,10 @@ struct GpuRenderer : public IRenderer
 
 	// Where a car's wheels are, turned by how far it has rolled: the left ones mirrored, so their
 	// outsides face out
-	glm::mat4 WheelMatrix( const glm::mat4 &car, int w, float distance )
+	// rise: how far it has risen towards the body (Suspension)
+	glm::mat4 WheelMatrix( const glm::mat4 &car, int w, float distance, float rise = 0.0f )
 	{
-		glm::mat4 m = glm::translate( car, carModel.wheelCentre[w] );
+		glm::mat4 m = glm::translate( car, carModel.wheelCentre[w] + glm::vec3( 0.0f, rise, 0.0f ) );
 		if (carModel.wheelCentre[w].x < 0.0f)
 			m = glm::scale( m, glm::vec3( -1.0f, 1.0f, 1.0f ) );
 		return glm::rotate( m, distance / carModel.wheelRadius[w], glm::vec3( 1.0f, 0.0f, 0.0f ) );
@@ -1132,6 +1166,7 @@ struct GpuRenderer : public IRenderer
 			return;
 		ReleaseMesh( track );
 		ReleaseMesh( scenery );
+		roadSurface.clear();
 		trackBuiltFor = state.race.track;
 		trackBuiltSuperLeague = state.race.super_league;
 
@@ -1162,6 +1197,8 @@ struct GpuRenderer : public IRenderer
 				SolidVertex v[8];
 				for (int k = 0; k < 8; k++)		// heights are stored four times larger
 					v[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, road );
+				AddRoadSurface( v[0], v[4], v[5] );
+				AddRoadSurface( v[0], v[5], v[1] );
 
 				// The road, with a line down each edge, except on the start line and on the black
 				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates)
@@ -1265,13 +1302,13 @@ struct GpuRenderer : public IRenderer
 		bool detailed;			// a detailed model (ModelVertex)
 	};
 
-	void AddCarCasters( Caster *casters, int &count, const glm::mat4 &car, float distance )
+	void AddCarCasters( Caster *casters, int &count, const glm::mat4 &car, float distance, const float *rise = NULL )
 	{
 		Caster body = { &carBody, car, true };
 		casters[count++] = body;
 		for (int w = 0; w < 4; w++)
 		{
-			Caster wheel = { w < 2 ? &frontWheel : &rearWheel, WheelMatrix( car, w, distance ), true };
+			Caster wheel = { w < 2 ? &frontWheel : &rearWheel, WheelMatrix( car, w, distance, rise ? rise[w] : 0.0f ), true };
 			casters[count++] = wheel;
 		}
 	}
@@ -1307,12 +1344,162 @@ struct GpuRenderer : public IRenderer
 	}
 
 	void DrawCar( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &car,
-				  float distance, const ModelParams &params )
+				  float distance, const ModelParams &params, const float *rise = NULL )
 	{
 		SDL_PushGPUFragmentUniformData( cmd, 1, &params, sizeof(params) );
 		DrawModel( cmd, pass, carBody, viewProjection, car, NULL );
 		for (int w = 0; w < 4; w++)
-			DrawModel( cmd, pass, w < 2 ? frontWheel : rearWheel, viewProjection, WheelMatrix( car, w, distance ), NULL );
+			DrawModel( cmd, pass, w < 2 ? frontWheel : rearWheel, viewProjection, WheelMatrix( car, w, distance, rise ? rise[w] : 0.0f ), NULL );
+	}
+
+	void AddRoadSurface( const SolidVertex &a, const SolidVertex &b, const SolidVertex &c )
+	{
+		RoadTriangle t = { glm::vec3( a.x, a.y, a.z ), glm::vec3( b.x, b.y, b.z ), glm::vec3( c.x, c.y, c.z ),
+						   std::min( a.x, std::min( b.x, c.x ) ), std::max( a.x, std::max( b.x, c.x ) ),
+						   std::min( a.z, std::min( b.z, c.z ) ), std::max( a.z, std::max( b.z, c.z ) ) };
+		roadSurface.push_back( t );
+	}
+
+	// The surface straight above or below at (the road, or the ground) whose height is nearest
+	// expected: the point on it there, and which way it faces
+	void SurfaceNear( const glm::vec3 &at, float expected, glm::vec3 &point, glm::vec3 &normal ) const
+	{
+		float best = 1.0f;					// the ground (CreateStaticMeshes)
+		normal = glm::vec3( 0.0f, 1.0f, 0.0f );
+		for (size_t i = 0; i < roadSurface.size(); i++)
+		{
+			const RoadTriangle &t = roadSurface[i];
+			if (at.x < t.minX || at.x > t.maxX || at.z < t.minZ || at.z > t.maxZ)
+				continue;
+			// where at is in the triangle, seen from above
+			float d = (t.b.z - t.c.z) * (t.a.x - t.c.x) + (t.c.x - t.b.x) * (t.a.z - t.c.z);
+			if (fabsf( d ) < 1e-6f)
+				continue;
+			float u = ((t.b.z - t.c.z) * (at.x - t.c.x) + (t.c.x - t.b.x) * (at.z - t.c.z)) / d;
+			float v = ((t.c.z - t.a.z) * (at.x - t.c.x) + (t.a.x - t.c.x) * (at.z - t.c.z)) / d;
+			if (u < 0.0f || v < 0.0f || u + v > 1.0f)
+				continue;
+			float y = u * t.a.y + v * t.b.y + (1.0f - u - v) * t.c.y;
+			if (fabsf( y - expected ) < fabsf( best - expected ))
+			{
+				best = y;
+				normal = glm::normalize( glm::cross( t.b - t.a, t.c - t.a ) );
+				if (normal.y < 0.0f)
+					normal = -normal;
+			}
+		}
+		point = glm::vec3( at.x, best, at.z );
+	}
+
+	// Where a car's tyre touches the road when it has risen rise towards the body
+	glm::vec3 TyreBottom( const glm::mat4 &car, int w, float rise ) const
+	{
+		return glm::vec3( car * glm::vec4( carModel.wheelCentre[w].x, CAR_GROUND + rise, carModel.wheelCentre[w].z, 1.0f ) );
+	}
+
+	// The player's suspension (car: where the game has the car, between its last two steps as
+	// PosesFor has it). rise: how far each wheel has risen towards the body (front left, front right,
+	// rear left, rear right; below 0 hanging down). Lifts car if the wheels have gone further than
+	// they can, and returns how far it was lifted
+	glm::vec3 Suspension( const GameState &state, double fraction, glm::mat4 &car, float rise[4] )
+	{
+		const GameSteps &steps = RecentGameSteps();
+		bool between = steps.known && !steps.player_cut && fraction < 1.0 &&
+					   GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode );
+		float amount = static_cast<float>( fraction < 0.0 ? 0.0 : fraction );
+		float physics[3];
+		for (int k = 0; k < 3; k++)
+		{
+			float d = static_cast<float>( state.player.wheel_depth[k] );
+			if (between)
+			{
+				float from = static_cast<float>( steps.previous.player.wheel_depth[k] );
+				d = from + (static_cast<float>( steps.latest.player.wheel_depth[k] ) - from) * amount;
+			}
+			physics[k] = d / WHEEL_DEPTH_UNITS - REST_DEPTH;
+		}
+		glm::vec3 up = glm::normalize( glm::vec3( car[1] ) );
+		float highest = -WHEEL_DROOP;
+		for (int w = 0; w < 4; w++)
+		{
+			float pushed = physics[w < 2 ? w : 2];		// the physics has one point between the back wheels
+			glm::vec3 bottom = TyreBottom( car, w, 0.0f ), point, normal;
+			SurfaceNear( bottom, bottom.y + pushed, point, normal );
+			float facing = glm::dot( normal, up );
+			float r = facing > 0.4f ? glm::dot( normal, point - bottom ) / facing : pushed;	// on its side: as the physics has it
+			rise[w] = std::max( -WHEEL_DROOP, r );
+			highest = std::max( highest, rise[w] );
+		}
+		float travel = SUSPENSION_TRAVEL + (state.player.wheels_broken ? WRECK_DROP : 0.0f);
+		float lift = std::max( 0.0f, highest - travel );
+		for (int w = 0; w < 4; w++)
+			rise[w] = std::max( -WHEEL_DROOP, rise[w] - lift );
+		car = glm::translate( car, glm::vec3( 0.0f, lift, 0.0f ) );
+		return up * lift;
+	}
+
+	// The outside view's camera, kept above the road (the surface under it nearest the road the
+	// car is on), and turned towards the car as it's lifted
+	glm::mat4 CameraAboveRoad( const glm::mat4 &view, const glm::mat4 &car ) const
+	{
+		glm::vec3 camera = glm::vec3( glm::inverse( view )[3] ), point, normal;
+		float road = (TyreBottom( car, 0, 0.0f ).y + TyreBottom( car, 3, 0.0f ).y) * 0.5f;
+		SurfaceNear( camera, road, point, normal );
+		float raise = point.y + CAMERA_CLEARANCE - camera.y;
+		if (raise <= 0.0f)
+			return view;
+		glm::vec3 eye = camera + glm::vec3( 0.0f, raise, 0.0f ), target = glm::vec3( car[3] );
+		glm::mat4 raised = glm::translate( view, glm::vec3( 0.0f, -raise, 0.0f ) );
+		glm::vec3 towards = target - eye;
+		if (glm::length( towards ) < 1.0f || fabsf( glm::normalize( towards ).y ) > 0.98f)
+			return raised;
+		glm::quat from = glm::quat_cast( glm::mat3( raised ) );
+		glm::quat to = glm::quat_cast( glm::mat3( glm::lookAt( eye, target, glm::vec3( 0.0f, 1.0f, 0.0f ) ) ) );
+		glm::mat4 turned = glm::mat4( glm::mat3_cast( glm::slerp( from, to, std::min( 1.0f, raise / CAMERA_AIM ) ) ) );
+		return glm::translate( turned, -eye );
+	}
+
+	// A soft shadow lying on the road at point, along the car's length and breadth
+	static void ShadowPatch( ParticleVertex *&out, const glm::vec3 &point, const glm::vec3 &normal, const glm::mat4 &car,
+							 float halfWidth, float halfLength, float darkness )
+	{
+		glm::vec3 across = glm::vec3( car[0] ), along = glm::vec3( car[2] );
+		across = across - normal * glm::dot( normal, across );
+		if (glm::dot( across, across ) < 1e-6f)
+			return;
+		across = glm::normalize( across );
+		along = glm::cross( across, normal );
+		if (glm::dot( along, glm::vec3( car[2] ) ) < 0.0f)
+			along = -along;
+		glm::vec3 centre = point + normal * 1.0f;
+		const float corners[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { -1, 1 } };
+		for (int k = 0; k < 6; k++)
+		{
+			glm::vec3 p = centre + across * (corners[k][0] * halfWidth) + along * (corners[k][1] * halfLength);
+			ParticleVertex v = { p.x, p.y, p.z, corners[k][0], corners[k][1], 2.0f, 0.0f, 0.0f, 0.0f, darkness };
+			*out++ = v;
+		}
+	}
+
+	// The shadows right under a car: under the body and each tyre, fading as they leave the road
+	void ContactShadows( ParticleVertex *&out, const glm::mat4 &car, const float *rise ) const
+	{
+		glm::vec3 points[4], normals[4], middle( 0.0f ), facing( 0.0f );
+		float strength[4], body = 0.0f;
+		for (int w = 0; w < 4; w++)
+		{
+			glm::vec3 bottom = TyreBottom( car, w, rise ? rise[w] : 0.0f );
+			SurfaceNear( bottom, bottom.y, points[w], normals[w] );
+			strength[w] = glm::clamp( 1.0f - (bottom.y - points[w].y) / SHADOW_FADE, 0.0f, 1.0f );
+			middle += points[w] * 0.25f;
+			facing += normals[w];
+			body += strength[w] * 0.25f;
+		}
+		if (body > 0.0f)
+			ShadowPatch( out, middle, glm::normalize( facing ), car, 95.0f, 170.0f, BODY_SHADOW * body );
+		for (int w = 0; w < 4; w++)
+			if (strength[w] > 0.0f)
+				ShadowPatch( out, points[w], normals[w], car, 26.0f, 40.0f, TYRE_SHADOW * strength[w] );
 	}
 
 	// Is any of the box lo to hi inside what matrix sees? (No, if all its corners are beyond the same edge.)
@@ -2115,6 +2302,14 @@ struct GpuRenderer : public IRenderer
 			poses.player.y_angle = seconds * VIEWER_TURN;
 			poses.view = glm::lookAt( spot + glm::vec3( 0.0f, 150.0f, -520.0f ), spot + glm::vec3( 0.0f, 25.0f, 0.0f ), glm::vec3( 0.0f, 1.0f, 0.0f ) );
 		}
+		float playerRise[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		glm::mat4 playerModel = CarMatrix( glm::mat4( 1.0f ), poses.player, PLAYER_LIFT );
+		if (poses.racing && !modelViewer)
+		{
+			glm::vec3 lift = Suspension( state, fraction, playerModel, playerRise );
+			if (state.camera.outside)		// the camera follows the car up, and stays above the road
+				poses.view = CameraAboveRoad( glm::translate( poses.view, -lift ), playerModel );
+		}
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, GPU_FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera
@@ -2132,13 +2327,12 @@ struct GpuRenderer : public IRenderer
 		bool showOpponent = (poses.racing || state.race.mode == 1) && !modelViewer;		// TRACK_PREVIEW shows the opponent
 		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
 		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
-		glm::mat4 playerModel = CarMatrix( identity, poses.player, PLAYER_LIFT );
 		Roll( opponentSpin, opponentModel );
 		Roll( playerSpin, playerModel );
 		if (showOpponent)
 			AddCarCasters( casters, casterCount, opponentModel, opponentSpin.distance );
 		if (poses.racing)
-			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance );
+			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance, playerRise );
 		const bool craneWorking = poses.racing && !modelViewer;
 		UpdateChains( opponentChains, craneWorking && showOpponent, state.opponent.on_chains );
 		UpdateChains( playerChains, craneWorking, state.player.on_chains );
@@ -2173,7 +2367,15 @@ struct GpuRenderer : public IRenderer
 
 		// The sparks and dust, moved on and copied to the GPU before the picture is drawn
 		Uint32 dustVertices = 0;
-		Uint32 particleVertexCount = UpdateParticles( cmd, state, poses.racing, playerModel, poses.view, &dustVertices );
+		ParticleVertex *shadowsEnd = particleVertices;
+		if (world && poses.racing && !modelViewer)
+		{
+			if (showOpponent)
+				ContactShadows( shadowsEnd, opponentModel, NULL );
+			ContactShadows( shadowsEnd, playerModel, playerRise );
+		}
+		Uint32 shadows = static_cast<Uint32>( shadowsEnd - particleVertices );
+		Uint32 particleVertexCount = UpdateParticles( cmd, state, poses.racing, playerModel, poses.view, shadows, &dustVertices );
 
 		SDL_GPUColorTargetInfo colour;
 		SDL_zero( colour );
@@ -2244,7 +2446,7 @@ struct GpuRenderer : public IRenderer
 			DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 		if (poses.racing && (state.camera.outside || modelViewer))
 		{
-			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params );
+			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params, playerRise );
 			for (int i = playersChains; i < casterCount; i++)
 				DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
 			if (state.player.boost_on && !modelViewer)

@@ -32,6 +32,7 @@ extern bool opponent_behind_player;
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
 bool PlayerOnChains( void );
 int PlayerEdgeSide( void );
+void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken );
 extern bool bCrane, drop_start_done;	// Car_Behaviour.cpp
 void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
 void OpponentSoundValues( long *speed, long *acceleration );	// core/opponent_behaviour_unit.cpp
@@ -63,6 +64,7 @@ const GameState &CurrentGameState( void )
 	state.player.accelerating = accelerate != 0;
 	state.player.edge_side = PlayerEdgeSide();
 	state.player.sparks = SparksShown( &state.player.spark_ferocity );
+	PlayerWheelDepths( state.player.car.y, state.player.wheel_depth, &state.player.wheels_broken );
 
 	state.opponent.id = opponentsID;
 	state.opponent.piece = opponents_current_piece;
