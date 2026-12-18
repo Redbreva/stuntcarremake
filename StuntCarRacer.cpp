@@ -2099,6 +2099,7 @@ static void FinishGameTick( double fTime )
 	{
 	case GAME_IN_PROGRESS:
 		DrawOtherGraphics();
+		StepSparks(bFrameMoved);
 		if (bFrameMoved) UpdateDamage();
 		UpdateLapData();
 		CheckRaceEnd( fTime );
