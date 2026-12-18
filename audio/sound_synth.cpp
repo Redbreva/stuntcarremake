@@ -26,6 +26,17 @@ const float LANDING_REPEAT = 0.25f, LANDING_REPEAT_STRENGTH = 0.3f;
 // How loud each knock is, against the engine
 const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 2.3f, 2.0f, 1.25f };
 
+// Scraping along the edge: a metal rasp, made of four bands of noise (a rumble, the body, grit
+// and rasp) and sparks crackling. The metal catches and slips: "grabs" come more often the faster
+// the car goes, each dying away over a few milliseconds. The levels were worked out for test recordings
+// (Mark chose the brightest of three, 2026-12-18) for about this share of the sound in each band:
+// 10% under 200 Hz, 27% to 800, 30% to 2 kHz, 30% to 5 kHz and 3% sparks.
+const float SCRAPE_RUMBLE = 1.417f, SCRAPE_BODY = 1.519f, SCRAPE_GRIT = 1.211f, SCRAPE_RASP = 1.408f,
+	SCRAPE_SPARKS = 0.431f;
+const float SCRAPE_GRABS_SLOW = 120.0f, SCRAPE_GRABS_FAST = 620.0f;	// a second
+const float SCRAPE_GRAB_TIME = 0.005f;		// s for a grab to die away
+const float SCRAPE_BETWEEN = 0.2f;			// how much grinding goes on between the grabs
+
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
 
@@ -74,8 +85,8 @@ float SoundSynth::Band::Step( float in )
 SoundSynth::SoundSynth( float sampleRate )
 	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), opponent( sampleRate, 4001 ),
 	  engineLevel( 0.0f ), opponentLevel( 0.0f ), opponentMuffle( 0.0f ), sinceLanding( 1.0f ),
-	  skidWobble( 0 ), skidRough( 0 ), scrapeLp( 0 ), scrapeLp2( 0 ), sparkLp( 0 ), offLp1( 0 ), offLp2( 0 ),
-	  gravelLp( 0 ), windLp1( 0 ), windLp2( 0 )
+	  skidWobble( 0 ), skidRough( 0 ), offLp1( 0 ), offLp2( 0 ), gravelLp( 0 ), windLp1( 0 ), windLp2( 0 ),
+	  scrapeGrab( 0 ), scrapeRumble1( 0 ), scrapeRumble2( 0 ), scrapeTop1( 0 ), scrapeTop2( 0 )
 {
 	memset( &target, 0, sizeof(target) );
 	target.rpm = target.opponentRpm = 850.0f;
@@ -85,6 +96,10 @@ SoundSynth::SoundSynth( float sampleRate )
 		voices[i].active = false;
 	skidBand.low = skidBand.band = 0.0f;
 	skidBand.Set( 1100.0f, 1.2f, rate );
+	Band *scrapeBands[] = { &scrapeBody, &scrapeGrit, &scrapeRasp, &scrapeSparks };
+	for (Band *b : scrapeBands)
+		b->low = b->band = 0.0f;
+	scrapeSparks.Set( 6500.0f, 0.7f, rate );
 }
 
 float SoundSynth::Noise( void )
@@ -244,6 +259,7 @@ void SoundSynth::Render( float *out, int count )
 
 	// the engine: set once a block; it eases on its own
 	engine.Set( target.rpm, target.throttle );
+	const float grabFade = expf( -dt / SCRAPE_GRAB_TIME );
 
 	for (int i = 0; i < count; i++)
 	{
@@ -266,16 +282,30 @@ void SoundSynth::Render( float *out, int count )
 			mix += hiss * (0.7f + 0.6f * skidRough) * now.skid * 0.26f;
 		}
 
-		// scraping along the edge: grinding noise, and sparks crackling
+		// scraping along the edge: a metal rasp, and sparks crackling
 		if (now.scrape > 0.001f)
 		{
-			float n = Noise();
-			scrapeLp += (n - scrapeLp) * (0.25f + 0.4f * now.speed);
-			float grind = n - scrapeLp;		// the higher part
-			float crackle = (Noise() > 0.985f - 0.01f * now.speed) ? Noise() * 3.0f : 0.0f;
-			scrapeLp2 += (grind - scrapeLp2) * 0.5f;		// the top taken off, so it doesn't hiss
-			sparkLp += (crackle - sparkLp) * 0.4f;
-			mix += (scrapeLp2 * 0.3f + sparkLp * 0.08f) * now.scrape * 1.5f;	// 1.5: at 0.5 the engine hid it
+			float grabs = SCRAPE_GRABS_SLOW + (SCRAPE_GRABS_FAST - SCRAPE_GRABS_SLOW) * now.speed;
+			if (0.5f * (Noise() + 1.0f) < grabs * dt)
+			{
+				float u = 0.5f * (Noise() + 1.0f), grab = 0.4f + 0.6f * u * u;
+				if (grab > scrapeGrab) scrapeGrab = grab;
+			}
+			scrapeGrab *= grabFade;
+			float rough = SCRAPE_BETWEEN + (1.0f - SCRAPE_BETWEEN) * scrapeGrab;
+			scrapeBody.Set( 450.0f + 350.0f * now.speed, 0.8f, rate );
+			scrapeGrit.Set( 1100.0f + 500.0f * now.speed, 0.9f, rate );
+			scrapeRasp.Set( 2800.0f + 900.0f * now.speed, 1.0f, rate );
+			scrapeRumble1 += (Noise() - scrapeRumble1) * 0.02f;
+			scrapeRumble2 += (scrapeRumble1 - scrapeRumble2) * 0.02f;
+			float crackle = (Noise() > 0.992f - 0.006f * now.speed) ? Noise() : 0.0f;
+			float grind = scrapeRumble2 * (0.6f + 0.4f * rough) * SCRAPE_RUMBLE
+				+ scrapeBody.Step( Noise() ) * rough * SCRAPE_BODY
+				+ scrapeGrit.Step( Noise() ) * rough * SCRAPE_GRIT
+				+ scrapeRasp.Step( Noise() ) * scrapeGrab * SCRAPE_RASP;
+			scrapeTop1 += (grind - scrapeTop1) * 0.43f;		// the top taken off (4 kHz), so it doesn't fizz
+			scrapeTop2 += (scrapeTop1 - scrapeTop2) * 0.43f;
+			mix += (scrapeTop2 + scrapeSparks.Step( crackle ) * SCRAPE_SPARKS) * now.scrape;
 		}
 
 		// off the track: a low rumble, and gravel

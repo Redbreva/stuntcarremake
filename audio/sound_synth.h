@@ -79,8 +79,9 @@ private:
 	Voice voices[VOICES];
 
 	// the lasting sounds' filters
-	float skidWobble, skidRough, scrapeLp, scrapeLp2, sparkLp, offLp1, offLp2, gravelLp, windLp1, windLp2;
-	Band skidBand;
+	float skidWobble, skidRough, offLp1, offLp2, gravelLp, windLp1, windLp2;
+	float scrapeGrab, scrapeRumble1, scrapeRumble2, scrapeTop1, scrapeTop2;
+	Band skidBand, scrapeBody, scrapeGrit, scrapeRasp, scrapeSparks;
 
 	float Noise( void );
 	float RenderVoice( Voice &v, float dt );
