@@ -25,6 +25,27 @@ const float SIDE = (279.0f - 41.0f) / 320.0f * (4.0f / 3.0f);
 
 }
 
+// The labels under the middle of two dials, as glowing strokes from x, y to x, y (in cm, x to the
+// right, y up, from the dial's middle; its marks are 1.46 to 1.85 out): "RPM" on the rev counter,
+// two mountain peaks on the altimeter. The same as in Models/src/build_cockpit.py.
+static const float REVS_LABEL[][4] =
+{
+	// R
+	{ -0.71f, -1.35f, -0.71f, -0.75f }, { -0.71f, -0.75f, -0.33f, -0.75f }, { -0.33f, -0.75f, -0.33f, -1.05f },
+	{ -0.33f, -1.05f, -0.71f, -1.05f }, { -0.59f, -1.05f, -0.33f, -1.35f },
+	// P
+	{ -0.19f, -1.35f, -0.19f, -0.75f }, { -0.19f, -0.75f, 0.19f, -0.75f }, { 0.19f, -0.75f, 0.19f, -1.05f },
+	{ 0.19f, -1.05f, -0.19f, -1.05f },
+	// M
+	{ 0.33f, -1.35f, 0.33f, -0.75f }, { 0.33f, -0.75f, 0.52f, -1.05f }, { 0.52f, -1.05f, 0.71f, -0.75f },
+	{ 0.71f, -0.75f, 0.71f, -1.35f }
+};
+static const float HEIGHT_LABEL[][4] =
+{
+	{ -0.8f, -1.35f, -0.3f, -0.7f }, { -0.3f, -0.7f, 0.05f, -1.08f }, { 0.05f, -1.08f, 0.35f, -0.85f },
+	{ 0.35f, -0.85f, 0.8f, -1.35f }, { -0.8f, -1.35f, 0.8f, -1.35f }
+};
+
 void BuildCockpitModel( CockpitModel &c, bool superLeague )
 {
 	const unsigned FRAME_PAINT = superLeague ? 0x6f6fc0 : 0x8f1d22;
@@ -140,23 +161,49 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 			b.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 2.0f, 0.0f ), glm::vec2( 2.3f, 0.35f ), glm::vec2( 2.3f, 0.6f ), glm::vec2( 2.0f, 0.7f ) },
 					 at, normal, 24, CHROME );
 			b.Lathe( { glm::vec2( 0.0f, 0.62f ), glm::vec2( 1.95f, 0.62f ) }, at, normal, 24, MakeMaterial( 0x0d1012, 0.0f, 0.05f, PATTERN_VISOR ) );
-			// the needle: for show, but the dial to the right of the display has the game's speed, straight
-			// up at the green mark for the normal one
-			if (s > 0 && k == 0)
+			// the needles: three dials have the game's (CockpitNeedle), one is for show. The game's speed,
+			// right of the display: straight up at the green mark for the normal one. The engine's revs,
+			// left: from bottom left round to the red marks. The car's height, right outside: once
+			// round, from the amber mark at the top
+			int which = s > 0 ? (k == 0 ? NEEDLE_SPEED : NEEDLE_HEIGHT) : (k == 0 ? NEEDLE_REVS : -1);
+			if (which >= 0)
 			{
 				const V right( 1.0f, 0.0f, 0.0f ), up = glm::normalize( panel( 0.0f, 0.0f ) - panel( 0.0f, 1.0f ) );
-				for (int m = -2; m <= 2; m++)
+				auto mark = [&]( float degrees, bool big, unsigned colour )
 				{
-					float a = m * PI / 3;
+					float a = degrees * PI / 180.0f;
 					V out = right * sinf( a ) + up * cosf( a );
-					b.Tube( { at + normal * 0.66f + out * (m ? 1.46f : 1.3f), at + normal * 0.66f + out * 1.85f }, m ? 0.06f : 0.14f, 6,
-							MakeMaterial( m ? 0xc8d8dc : 0x30ff40, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
-				}
+					b.Tube( { at + normal * 0.66f + out * (big ? 1.3f : 1.46f), at + normal * 0.66f + out * 1.85f }, big ? 0.14f : 0.06f, 6,
+							MakeMaterial( colour, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
+				};
+				// a label under the dial's middle, in glowing strokes (DialLabel)
+				auto label = [&]( const float (*strokes)[4], int count )
+				{
+					for (int i = 0; i < count; i++)
+					{
+						V from = at + normal * 0.66f + right * strokes[i][0] + up * strokes[i][1];
+						V to = at + normal * 0.66f + right * strokes[i][2] + up * strokes[i][3];
+						b.Tube( { from, to }, 0.035f, 6, MakeMaterial( 0xc8d8dc, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
+					}
+				};
+				if (which == NEEDLE_SPEED)
+					for (int m = -2; m <= 2; m++)
+						mark( m * 60.0f, m == 0, m ? 0xc8d8dc : 0x30ff40 );
+				else if (which == NEEDLE_REVS)
+					for (int m = 0; m <= 9; m++)
+						mark( -135.0f + m * 30.0f, false, m >= 8 ? 0xff2a20 : 0xc8d8dc );
+				if (which == NEEDLE_REVS)
+					label( REVS_LABEL, sizeof(REVS_LABEL) / sizeof(REVS_LABEL[0]) );
+				else
+					for (int m = 0; m < 10; m++)
+						mark( m * 36.0f, m == 0, m ? 0xc8d8dc : 0xffb020 );
+				if (which == NEEDLE_HEIGHT)
+					label( HEIGHT_LABEL, sizeof(HEIGHT_LABEL) / sizeof(HEIGHT_LABEL[0]) );
 				ModelBuilder n;
 				n.Tube( { up * -0.3f, up * 1.45f }, 0.11f, 8, MakeMaterial( 0xff6a10, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
-				c.needle.swap( n.vertices );
-				c.needleCentre = at + normal * 0.8f;
-				c.needleAxis = normal;
+				c.needle[which].swap( n.vertices );
+				c.needleCentre[which] = at + normal * 0.8f;
+				c.needleAxis[which] = normal;
 				continue;
 			}
 			b.RoundedBox( at + normal * 0.8f + V( s * 0.4f, 0.6f, 0.0f ), V( 0.16f, 1.1f, 0.08f ), 0.06f, MakeMaterial( 0xff6a10, 0.0f, 0.4f, PATTERN_GLOW ), 1 );
