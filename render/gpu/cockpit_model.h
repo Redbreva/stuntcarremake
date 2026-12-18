@@ -17,6 +17,10 @@
 #include <vector>
 #include "render/gpu/model_builder.h"
 
+// The dials with needles the game turns: the game's speed (right of the display, inside), the
+// engine's revs (left, inside) and the car's height (right, outside)
+enum CockpitNeedle { NEEDLE_SPEED, NEEDLE_REVS, NEEDLE_HEIGHT, COCKPIT_NEEDLES };
+
 struct CockpitModel
 {
 	std::vector<ModelVertex> body;			// everything that doesn't move
@@ -30,8 +34,10 @@ struct CockpitModel
 	std::vector<ModelVertex> steering;		// the steering wheel (not its column), about its hub; empty if it doesn't turn
 	glm::vec3 steeringCentre;				// its hub
 	glm::vec3 steeringAxis;					// along the column, towards the driver: it turns about this
-	std::vector<ModelVertex> needle;		// the needle of the dial for the game's speed, pointing at normal; may be empty
-	glm::vec3 needleCentre, needleAxis;		// the dial's middle, and towards the driver: it turns about this
+	// The dials' needles, each pointing straight up its dial as built; any may be empty. needleCentre:
+	// the dial's middle; needleAxis: towards the driver, it turns about this
+	std::vector<ModelVertex> needle[COCKPIT_NEEDLES];
+	glm::vec3 needleCentre[COCKPIT_NEEDLES], needleAxis[COCKPIT_NEEDLES];
 	glm::vec2 display[2];					// the dashboard display's corners: the instruments texture's 0,0 and 1,1
 };
 

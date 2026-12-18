@@ -255,10 +255,14 @@ def build_cockpit_body(mats):
     p_v = (panel_fn(0.0, 1.0) - panel_fn(0.0, 0.0)).normalized()
     panel_n = p_u.cross(p_v).normalized()  # faces driver (+Y/+Z)
 
-    # The dial to the right of the display shows the game's speed (F9 and F10): straight up, at the
-    # green mark, for the normal one. The marks are for a quarter, half, double and four times it.
-    # The needle is an object of its own, "speed_needle", which the game turns.
+    # Three of the dials have needles the game turns, each an object of its own pointing straight
+    # up its dial. Right of the display, inside: the game's speed (F9 and F10), "speed_needle",
+    # straight up at the green mark for the normal one; the marks are for a quarter, half, double
+    # and four times it. Left, inside: the engine's revs, "revs_needle", from bottom left round to
+    # the red marks. Right, outside: the car's height, "height_needle", once round from the amber
+    # mark at the top for about 20 m. The fourth dial is for show.
     speed_needle = None
+    needles = {(1, 0): "speed_needle", (-1, 0): "revs_needle", (1, 1): "height_needle"}
     face = Matrix((-p_u, -p_v, panel_n)).transposed().to_4x4()  # from a dial's face: y up, z to the driver
 
     for s in (-1, 1):
@@ -274,7 +278,7 @@ def build_cockpit_body(mats):
             ]
             parts.append(create_lathe_axis(f"GaugeBezel_{s}_{k}", bezel_prof, at, panel_n, 24, mats["chrome"]))
             parts.append(create_lathe_axis(f"GaugeGlass_{s}_{k}", [(0.0, 0.0055), (0.019, 0.0055)], at, panel_n, 24, mats["visor"]))
-            if s > 0 and k == 0:
+            if (s, k) in needles:
                 place = Matrix.Translation(at) @ face
 
                 def on_dial(name, x, y, half_x, half_y, mat, angle=0.0):
@@ -283,15 +287,27 @@ def build_cockpit_body(mats):
                     box.data.transform(place @ Matrix.Rotation(math.radians(angle), 4, "Z"))
                     parts.append(box)
 
-                on_dial("SpeedMark_1", 0.0, 0.0158, 0.0014, 0.0026, "glow_green")
-                for angle in (-120, -60, 60, 120):
-                    on_dial(f"SpeedMark_{angle}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", angle)
-                on_dial("SpeedMinus", -0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
-                on_dial("SpeedPlusAcross", 0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
-                on_dial("SpeedPlusUp", 0.0080, -0.0105, 0.0006, 0.0026, "glow_marks")
+                name = needles[(s, k)]
+                if name == "speed_needle":
+                    on_dial("SpeedMark_1", 0.0, 0.0158, 0.0014, 0.0026, "glow_green")
+                    for angle in (-120, -60, 60, 120):
+                        on_dial(f"SpeedMark_{angle}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", angle)
+                    on_dial("SpeedMinus", -0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
+                    on_dial("SpeedPlusAcross", 0.0080, -0.0105, 0.0026, 0.0006, "glow_marks")
+                    on_dial("SpeedPlusUp", 0.0080, -0.0105, 0.0006, 0.0026, "glow_marks")
+                elif name == "revs_needle":
+                    for m in range(10):		# from no revs, three-eighths of a turn left, to the same right
+                        angle = -135 + m * 30
+                        on_dial(f"RevsMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_red" if m >= 8 else "glow_marks", angle)
+                else:
+                    on_dial("HeightMark_0", 0.0, 0.0158, 0.0014, 0.0026, "glow_amber")
+                    for m in range(1, 10):	# every 2 m or so
+                        on_dial(f"HeightMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", m * 36)
 
-                speed_needle = create_rounded_box("speed_needle", (0.0, 0.0058, 0.0), (0.0011, 0.0088, 0.0006), 0.0004, mats["glow_needle"], segments=1)
-                speed_needle.matrix_world = Matrix.Translation(at + panel_n * 0.0074) @ face
+                needle = create_rounded_box(name, (0.0, 0.0058, 0.0), (0.0011, 0.0088, 0.0006), 0.0004, mats["glow_needle"], segments=1)
+                needle.matrix_world = Matrix.Translation(at + panel_n * 0.0074) @ face
+                if name == "speed_needle":
+                    speed_needle = needle
                 parts.append(create_ellipsoid(f"GaugePin_{s}_{k}", at + panel_n * 0.0080, (0.0025, 0.0020, 0.0025), mats["chrome"], 10, 6))
                 continue
             # Glowing orange needle slightly rotated in panel plane
@@ -564,6 +580,7 @@ def main():
         "glow_marks": make_material("glow_marks", 0xC8D8DC, metallic=0.0, roughness=0.40),
         "glow_green": make_material("glow_green", 0x30FF40, metallic=0.0, roughness=0.20),
         "glow_amber": make_material("glow_amber", 0xFFB020, metallic=0.0, roughness=0.20),
+        "glow_red": make_material("glow_red", 0xFF2A20, metallic=0.0, roughness=0.20),
         "plain_soot": make_material("plain_soot", 0x0B0B0B, metallic=0.0, roughness=0.95),
     }
 
