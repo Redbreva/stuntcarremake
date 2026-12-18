@@ -1091,6 +1091,11 @@ TRANSFORMEDVERTEX *pVertices;
 void DrawFilledRectangle( long x1, long y1, long x2, long y2, DWORD colour )
 {
 #ifdef linux
+	// x2, y2 are the last pixels filled, as in the Direct3D Clear below, but OpenGL fills up to
+	// and not including them: without this the background stopped a pixel short of the right
+	// and bottom edges, and between its bands of colour
+	++x2;
+	++y2;
 #ifdef HAVE_GLES
 	float vtx[4*2] = {
 		x1, y1,
