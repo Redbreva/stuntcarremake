@@ -25,6 +25,19 @@
 #include <AL/alc.h>
 #include <math.h>
 
+#ifdef __APPLE__
+// On a Mac, OpenAL Soft keeps playing to the device that was the default when the game started,
+// so headphones connected later stay silent. It can say when the default changes, and move an open
+// device to the new one: follow_output_* below.
+#include <AL/alext.h>
+#if defined(ALC_SOFT_system_events) && defined(ALC_SOFT_reopen_device)
+#define FOLLOW_DEFAULT_OUTPUT
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#endif
+#endif
+
 bool Sound3D = false; // enable 3d sound
 
 struct {
@@ -54,6 +67,78 @@ static ALCcontext* Context = NULL;
 int sound_minimum_volume;
 #define MAXIMUM_GAIN	0.5f
 int sound_initialized = 0;
+
+#ifdef FOLLOW_DEFAULT_OUTPUT
+
+// OpenAL Soft tells us about a new default output on a thread of its own, where it shouldn't be
+// called back, so a thread of ours moves the device. The sources and buffers stay as they are.
+static std::thread follow_thread;
+static std::mutex follow_lock;
+static std::condition_variable follow_wake;
+static bool follow_changed = false, follow_stop = false;
+static LPALCEVENTCONTROLSOFT follow_control = NULL;
+static LPALCEVENTCALLBACKSOFT follow_callback = NULL;
+static const ALCenum follow_events[] = { ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT };
+
+static void ALC_APIENTRY follow_output_changed( ALCenum eventType, ALCenum deviceType, ALCdevice *,
+	ALCsizei, const ALCchar *, void * ) noexcept
+{
+	if (eventType != ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT || deviceType != ALC_PLAYBACK_DEVICE_SOFT)
+		return;
+	std::lock_guard<std::mutex> hold( follow_lock );
+	follow_changed = true;
+	follow_wake.notify_one();
+}
+
+static void follow_output_thread( ALCdevice *device, LPALCREOPENDEVICESOFT reopen )
+{
+	std::unique_lock<std::mutex> hold( follow_lock );
+	for (;;)
+	{
+		follow_wake.wait( hold, [] { return follow_changed || follow_stop; } );
+		if (follow_stop)
+			return;
+		follow_changed = false;
+		hold.unlock();
+		if (reopen( device, NULL, NULL ))		// NULL: the default output, now the new one
+			printf("openal: now playing to %s\n", alcGetString( device, ALC_ALL_DEVICES_SPECIFIER ));
+		else
+			printf("openal: could not move to the new default output\n");
+		hold.lock();
+	}
+}
+
+static void follow_output_start( ALCdevice *device )
+{
+	if (!alcIsExtensionPresent( NULL, "ALC_SOFT_system_events" ) ||
+		!alcIsExtensionPresent( device, "ALC_SOFT_reopen_device" ))
+		return;
+	follow_control = (LPALCEVENTCONTROLSOFT)alcGetProcAddress( NULL, "alcEventControlSOFT" );
+	follow_callback = (LPALCEVENTCALLBACKSOFT)alcGetProcAddress( NULL, "alcEventCallbackSOFT" );
+	LPALCREOPENDEVICESOFT reopen = (LPALCREOPENDEVICESOFT)alcGetProcAddress( device, "alcReopenDeviceSOFT" );
+	if (!follow_control || !follow_callback || !reopen)
+		return;
+	follow_changed = follow_stop = false;
+	follow_thread = std::thread( follow_output_thread, device, reopen );
+	follow_callback( follow_output_changed, NULL );
+	follow_control( 1, follow_events, ALC_TRUE );
+}
+
+static void follow_output_stop( void )
+{
+	if (!follow_thread.joinable())
+		return;
+	follow_control( 1, follow_events, ALC_FALSE );
+	follow_callback( NULL, NULL );
+	{
+		std::lock_guard<std::mutex> hold( follow_lock );
+		follow_stop = true;
+		follow_wake.notify_one();
+	}
+	follow_thread.join();
+}
+
+#endif
 
 static void print_info ( void ) 
 {
@@ -165,6 +250,10 @@ bool sound_init( void )
 
 	print_info();
 
+#ifdef FOLLOW_DEFAULT_OUTPUT
+	follow_output_start(Device);
+#endif
+
 	sound_initialized = 1;
 
 	return true;
@@ -174,6 +263,9 @@ void sound_destroy( void )
 {
 	if(!sound_initialized)
 		return;
+#ifdef FOLLOW_DEFAULT_OUTPUT
+	follow_output_stop();
+#endif
 	ALCcontext * Context = alcGetCurrentContext();
 	ALCdevice * Device = alcGetContextsDevice(Context);
 	alcMakeContextCurrent(NULL);
