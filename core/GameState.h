@@ -65,6 +65,8 @@ struct PlayerView
 	long slide;							// player_x_speed: the car's sideways speed
 	bool on_road;						// touching_road
 	bool accelerating;					// the accelerator is down (accelerate)
+	int edge_side;						// the track edge a wheel has just gone over: -1 left, 1 right, 0 neither
+										// (which_side_byte; set only on the ticks the car moves)
 };
 
 struct RaceView

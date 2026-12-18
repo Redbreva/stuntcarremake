@@ -86,6 +86,7 @@ struct HiresAudio : public IAudio
 	// on the game's side only
 	long volume[SOUND_COUNT];
 	int scrapeFrames, offRoadFrames;
+	float scrapeSide;				// the edge being scraped: -1 left, 1 right, 0 neither (the car scraping on its body)
 	bool engineOn;
 
 	ALuint source, buffers[BUFFERS];
@@ -95,7 +96,7 @@ struct HiresAudio : public IAudio
 	std::vector<short> recording;
 	const char *recordTo;
 
-	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ),
+	HiresAudio() : synth( static_cast<float>(RATE) ), triggerCount( 0 ), scrapeFrames( 0 ), offRoadFrames( 0 ), scrapeSide( 0 ),
 		engineOn( false ), source( 0 ), streaming( false ), running( false ), heard( true ), recordTo( getenv( "STUNT_AUDIO_RECORD" ) )
 	{
 		memset( &scene, 0, sizeof(scene) );
@@ -262,6 +263,7 @@ struct HiresAudio : public IAudio
 		s.speed = static_cast<float>(p.speed) / SPEED_FULL;
 		s.speed = s.speed > 1.0f ? 1.0f : s.speed;
 		s.scrape = scrapeFrames > 0 ? 0.5f + 0.5f * s.speed : 0.0f;
+		s.scrapeSide = scrapeSide;
 		// Off the track the game stops the car dead within a second, then it waits on the ground to be
 		// put back, still "running off the track": a car standing still makes no gravel noise.
 		float moving = fabsf( s.speed ) / OFFROAD_STILL;
@@ -287,7 +289,10 @@ struct HiresAudio : public IAudio
 		case SOUND_SMASH:    Fire( EFFECT_SMASH, 1.0f ); break;
 		case SOUND_CREAK:    Fire( EFFECT_CREAK, VolumeToStrength( volume[id] ) ); break;
 		case SOUND_HITCAR:   Fire( EFFECT_HIT_CAR, 1.0f ); break;
-		case SOUND_WRECK:    scrapeFrames = ScrapeHoldTicks(); break;	// sparks: scraping along the edge
+		case SOUND_WRECK:		// sparks: scraping along the edge, or on the car's body when it is wrecked
+			scrapeFrames = ScrapeHoldTicks();
+			scrapeSide = static_cast<float>( CurrentGameState().player.edge_side );	// the track's edge, not the car's
+			break;
 		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
 		default:
 			if (IsEngine( id ))

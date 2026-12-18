@@ -14,6 +14,7 @@
 #define _SOUND_SYNTH_H_
 
 #include <stdint.h>
+#include <vector>
 #include "audio/engine_synth.h"
 
 enum SoundEffect
@@ -35,6 +36,7 @@ struct SoundScene
 	float scrape;				// the car scraping along the track's edge
 	float offRoad;				// the wheels running on the ground off the track
 	float speed;				// the car's speed, for the wind and how the scrapes sound
+	float scrapeSide;			// where the scrape is heard: -1 left, 0 both sides, 1 right
 	// the other car's engine, heard from this one
 	bool opponentOn;
 	float opponentRpm, opponentThrottle;
@@ -81,6 +83,8 @@ private:
 	// the lasting sounds' filters
 	float skidWobble, skidRough, offLp1, offLp2, gravelLp, windLp1, windLp2;
 	float scrapeGrab, scrapeRumble1, scrapeRumble2, scrapeTop1, scrapeTop2;
+	float scrapePan, scrapePanBefore;	// scrapeSide, eased, now and at the end of the last block
+	std::vector<float> scrapeOut;		// the scrape, kept apart from the rest so it can go to one side
 	Band skidBand, scrapeBody, scrapeGrit, scrapeRasp, scrapeSparks;
 
 	float Noise( void );

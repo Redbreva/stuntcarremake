@@ -36,6 +36,9 @@ const float SCRAPE_RUMBLE = 1.417f, SCRAPE_BODY = 1.519f, SCRAPE_GRIT = 1.211f, 
 const float SCRAPE_GRABS_SLOW = 120.0f, SCRAPE_GRABS_FAST = 620.0f;	// a second
 const float SCRAPE_GRAB_TIME = 0.005f;		// s for a grab to die away
 const float SCRAPE_BETWEEN = 0.2f;			// how much grinding goes on between the grabs
+// It is heard from the side of the edge being scraped, though not in one ear only; and it moves
+// across over this long (s), so a change of side doesn't click
+const float SCRAPE_SIDE = 0.7f, SCRAPE_PAN_TIME = 0.05f;
 
 // How quickly the lasting sounds follow the game (s)
 const float EASE_UP = 0.04f, EASE_DOWN = 0.15f;
@@ -52,12 +55,18 @@ const float OPPONENT_BRIGHT = 7000.0f, OPPONENT_DULL = 500.0f;
 // real is heard in one ear only
 const float OPPONENT_SIDE = 0.75f;
 
-// side: -1 to 1
-void Sides( float side, float *left, float *right )
+// side: -1 to 1, all the way to one side; 1 on each side in the middle
+void Pan( float side, float *left, float *right )
 {
-	float angle = (side * OPPONENT_SIDE + 1.0f) * PI / 4.0f;
+	float angle = (side + 1.0f) * PI / 4.0f;
 	*left = cosf( angle ) * 1.41421356f;
 	*right = sinf( angle ) * 1.41421356f;
+}
+
+// the opponent: side -1 to 1
+void Sides( float side, float *left, float *right )
+{
+	Pan( side * OPPONENT_SIDE, left, right );
 }
 
 float Ease( float now, float target, float dt )
@@ -86,7 +95,8 @@ SoundSynth::SoundSynth( float sampleRate )
 	: rate( sampleRate ), random( 12345 ), engine( sampleRate, 7 ), opponent( sampleRate, 4001 ),
 	  engineLevel( 0.0f ), opponentLevel( 0.0f ), opponentMuffle( 0.0f ), sinceLanding( 1.0f ),
 	  skidWobble( 0 ), skidRough( 0 ), offLp1( 0 ), offLp2( 0 ), gravelLp( 0 ), windLp1( 0 ), windLp2( 0 ),
-	  scrapeGrab( 0 ), scrapeRumble1( 0 ), scrapeRumble2( 0 ), scrapeTop1( 0 ), scrapeTop2( 0 )
+	  scrapeGrab( 0 ), scrapeRumble1( 0 ), scrapeRumble2( 0 ), scrapeTop1( 0 ), scrapeTop2( 0 ),
+	  scrapePan( 0 ), scrapePanBefore( 0 )
 {
 	memset( &target, 0, sizeof(target) );
 	target.rpm = target.opponentRpm = 850.0f;
@@ -260,6 +270,9 @@ void SoundSynth::Render( float *out, int count )
 	// the engine: set once a block; it eases on its own
 	engine.Set( target.rpm, target.throttle );
 	const float grabFade = expf( -dt / SCRAPE_GRAB_TIME );
+	const float panFollow = 1.0f - expf( -dt / SCRAPE_PAN_TIME );
+	if (static_cast<int>(scrapeOut.size()) < count)
+		scrapeOut.resize( count );
 
 	for (int i = 0; i < count; i++)
 	{
@@ -270,6 +283,8 @@ void SoundSynth::Render( float *out, int count )
 		engineLevel = Ease( engineLevel, target.engineOn ? 1.0f : 0.0f, dt );
 
 		float mix = 0.0f;
+		scrapeOut[i] = 0.0f;
+		scrapePan += (target.scrapeSide * SCRAPE_SIDE - scrapePan) * panFollow;
 
 		// the tyres sliding: a broad band of noise, a hiss with a little squeal in it but no clear
 		// note, its loudness rough and its centre drifting
@@ -305,7 +320,7 @@ void SoundSynth::Render( float *out, int count )
 				+ scrapeRasp.Step( Noise() ) * scrapeGrab * SCRAPE_RASP;
 			scrapeTop1 += (grind - scrapeTop1) * 0.43f;		// the top taken off (4 kHz), so it doesn't fizz
 			scrapeTop2 += (scrapeTop1 - scrapeTop2) * 0.43f;
-			mix += (scrapeTop2 + scrapeSparks.Step( crackle ) * SCRAPE_SPARKS) * now.scrape;
+			scrapeOut[i] = (scrapeTop2 + scrapeSparks.Step( crackle ) * SCRAPE_SPARKS) * now.scrape;
 		}
 
 		// off the track: a low rumble, and gravel
@@ -341,9 +356,19 @@ void SoundSynth::Render( float *out, int count )
 	if (engineGain > 0.0005f)
 		engine.Render( out, count, engineGain );
 
-	// the same on both sides, and then the opponent on its own side
+	// the same on both sides, and then the scrape and the opponent on their own sides
 	for (int i = count - 1; i >= 0; i--)
 		out[i * 2] = out[i * 2 + 1] = out[i];
+	float fromLeft, fromRight, toLeft, toRight;
+	Pan( scrapePanBefore, &fromLeft, &fromRight );
+	Pan( scrapePan, &toLeft, &toRight );
+	for (int i = 0; i < count; i++)
+	{
+		float f = static_cast<float>( i + 1 ) / count;	// across the block from the last one's side to this one's
+		out[i * 2] += scrapeOut[i] * (fromLeft + (toLeft - fromLeft) * f);
+		out[i * 2 + 1] += scrapeOut[i] * (fromRight + (toRight - fromRight) * f);
+	}
+	scrapePanBefore = scrapePan;
 	RenderOpponent( out, count );
 
 	// a gentle limit, so a crash over the engine doesn't clip
