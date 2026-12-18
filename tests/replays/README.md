@@ -1,9 +1,9 @@
 # Reference replays
 
-Recordings for the game's replay harness. They also run in the fork's CI on every push to `mac-architecture` (`.github/workflows/replays.yml`).
+Recordings for the game's replay harness. They also run in the fork's CI on every push (`.github/workflows/replays.yml`).
 
 Recordings for the game's replay harness (`--record`, `--replay`, `--headless`, `--expect`), added on 2026-12-12
-on `mac-architecture` (`e5a6069`). Each race has two files:
+on the `hires` branch, then called `mac-architecture` (`e5a6069`). Each race has two files:
 
 - `<name>.scr`: the recording. Plain text: a random seed, then the keys and gamepad values with their 50 Hz tick.
 - `<name>.sum`: the expected checksum of the game state on every tick (`tick hash`), ending with `end`.
