@@ -4507,7 +4507,7 @@ on_an_edge:
 	p >>= 1;
 	if (p > 31) p = 31;
 
-	p ^= 0x31;
+	p ^= 0x1f;		// the Amiga has eori.b #$1f: 31, not hex 31
 	p &= 0xff;
 	p <<= 2;
 	p += 170;
