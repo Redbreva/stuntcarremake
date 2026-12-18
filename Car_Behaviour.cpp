@@ -67,6 +67,7 @@
 #include "Opponent_Behaviour.h"
 #include "Track.h"
 #include "3D_Engine.h"
+#include "Car.h"
 #include "XBOXController.h"
 
 /*	===== */
@@ -4390,6 +4391,7 @@ on_an_edge:
 
 	if (p > 50) p = 50;		// set to maximum
 	// ferocity.of.sparks.or.clouds = p
+	WantSparks(p, touching_road != 0);	// drawn by Car.cpp
 
 	p >>= 1;
 	if (p > 31) p = 31;

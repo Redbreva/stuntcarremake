@@ -1993,6 +1993,7 @@ static void FinishGameTick( double fTime )
 	if (GameMode == GAME_IN_PROGRESS)
 	{
 		DrawOtherGraphics();
+		StepSparks(bFrameMoved);
 		if (bFrameMoved) UpdateDamage();
 		UpdateLapData();
 	}
@@ -2076,6 +2077,7 @@ HRESULT hr;
 #endif
 		{
 			DrawOtherGraphics();
+			StepSparks(bFrameMoved);
 
 			//jsr	display.speed.bar
 			if (bFrameMoved) UpdateDamage();
