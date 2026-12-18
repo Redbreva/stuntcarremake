@@ -47,6 +47,15 @@ const float REVS_FULL = 4782.0f, RPM_IDLE = 850.0f, RPM_TOP = 6400.0f;
 // how long a sound the game repeats every frame (scraping, running off the track) lasts after its
 // last call, in the game's frames
 const int HOLD_FRAMES = 2;
+// The game calls the scrape only once each picture, every frame gap (6 ticks at normal speed), but
+// the scene is set every tick: held for 2, the scrape was on a third of the time and never reached
+// its full loudness. It is held for a whole frame gap and one tick more.
+int ScrapeHoldTicks( void )
+{
+	float speed = CurrentGameState().race.speed;		// DEFAULT_FRAME_GAP / frame gap: 6 wherever these sounds are
+	int gap = speed > 0.0f ? static_cast<int>( lroundf( 6.0f / speed ) ) : 6;
+	return gap + 1;
+}
 // sideways speed (player_x_speed) where a skid starts to be heard, and where it is loudest
 const float SLIDE_START = 1800.0f, SLIDE_FULL = 7000.0f;
 // The opponent's revs are worked out from its speed as the game does the player's on the road
@@ -272,7 +281,7 @@ struct HiresAudio : public IAudio
 		case SOUND_SMASH:    Fire( EFFECT_SMASH, 1.0f ); break;
 		case SOUND_CREAK:    Fire( EFFECT_CREAK, VolumeToStrength( volume[id] ) ); break;
 		case SOUND_HITCAR:   Fire( EFFECT_HIT_CAR, 1.0f ); break;
-		case SOUND_WRECK:    scrapeFrames = HOLD_FRAMES; break;		// sparks: scraping along the edge
+		case SOUND_WRECK:    scrapeFrames = ScrapeHoldTicks(); break;	// sparks: scraping along the edge
 		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
 		default:
 			if (IsEngine( id ))
