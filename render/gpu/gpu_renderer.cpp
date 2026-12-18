@@ -58,6 +58,9 @@ const float PLAYER_LIFT = 50.0f;
 // depths, less REST_DEPTH (how far they sink standing), say which surface is the road, and stand in
 // for it where none is found. A wrecked car's wheels go further up, as the game lowers it onto the road.
 const float REST_DEPTH = 20.0f;
+// A tyre rests on the highest road under it, looked for across its width: front and rear tyres
+// are 24 and 40 wide (car_model.cpp), so a little inside each side
+const float TYRE_HALF_WIDTH[4] = { 10.0f, 10.0f, 16.0f, 16.0f };
 const float SUSPENSION_TRAVEL = 30.0f;
 const float WHEEL_DROOP = 10.0f;
 // The outside view's camera turns with the car (CalcGameViewpoint), so with the car nose up or on
@@ -1391,10 +1394,13 @@ struct GpuRenderer : public IRenderer
 		point = glm::vec3( at.x, best, at.z );
 	}
 
-	// Where a car's tyre touches the road when it has risen rise towards the body
-	glm::vec3 TyreBottom( const glm::mat4 &car, int w, float rise ) const
+	// Where a car's tyre touches the road when it has risen rise towards the body (side: how far
+	// across it, outwards)
+	glm::vec3 TyreBottom( const glm::mat4 &car, int w, float rise, float side = 0.0f ) const
 	{
-		return glm::vec3( car * glm::vec4( carModel.wheelCentre[w].x, CAR_GROUND + rise, carModel.wheelCentre[w].z, 1.0f ) );
+		float x = carModel.wheelCentre[w].x;
+		x += x < 0.0f ? -side : side;
+		return glm::vec3( car * glm::vec4( x, CAR_GROUND + rise, carModel.wheelCentre[w].z, 1.0f ) );
 	}
 
 	// The player's suspension (car: where the game has the car, between its last two steps as
@@ -1423,10 +1429,14 @@ struct GpuRenderer : public IRenderer
 		for (int w = 0; w < 4; w++)
 		{
 			float pushed = physics[w < 2 ? w : 2];		// the physics has one point between the back wheels
-			glm::vec3 bottom = TyreBottom( car, w, 0.0f ), point, normal;
-			SurfaceNear( bottom, bottom.y + pushed, point, normal );
-			float facing = glm::dot( normal, up );
-			float r = facing > 0.4f ? glm::dot( normal, point - bottom ) / facing : pushed;	// on its side: as the physics has it
+			float r = -1e9f;
+			for (int k = -1; k <= 1; k++)		// its inner edge, middle and outer edge
+			{
+				glm::vec3 bottom = TyreBottom( car, w, 0.0f, k * TYRE_HALF_WIDTH[w] ), point, normal;
+				SurfaceNear( bottom, bottom.y + pushed, point, normal );
+				float facing = glm::dot( normal, up );
+				r = std::max( r, facing > 0.4f ? glm::dot( normal, point - bottom ) / facing : pushed );	// on its side: as the physics has it
+			}
 			rise[w] = std::max( -WHEEL_DROOP, r );
 			highest = std::max( highest, rise[w] );
 		}
