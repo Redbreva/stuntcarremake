@@ -56,6 +56,8 @@ int ScrapeHoldTicks( void )
 	int gap = speed > 0.0f ? static_cast<int>( lroundf( 6.0f / speed ) ) : 6;
 	return gap + 1;
 }
+// below this speed (of SPEED_FULL) the gravel under the wheels fades out, to nothing when the car stops
+const float OFFROAD_STILL = 0.1f;
 // sideways speed (player_x_speed) where a skid starts to be heard, and where it is loudest
 const float SLIDE_START = 1800.0f, SLIDE_FULL = 7000.0f;
 // The opponent's revs are worked out from its speed as the game does the player's on the road
@@ -260,7 +262,11 @@ struct HiresAudio : public IAudio
 		s.speed = static_cast<float>(p.speed) / SPEED_FULL;
 		s.speed = s.speed > 1.0f ? 1.0f : s.speed;
 		s.scrape = scrapeFrames > 0 ? 0.5f + 0.5f * s.speed : 0.0f;
-		s.offRoad = offRoadFrames > 0 ? 0.4f + 0.6f * s.speed : 0.0f;
+		// Off the track the game stops the car dead within a second, then it waits on the ground to be
+		// put back, still "running off the track": a car standing still makes no gravel noise.
+		float moving = fabsf( s.speed ) / OFFROAD_STILL;
+		moving = moving > 1.0f ? 1.0f : moving;
+		s.offRoad = offRoadFrames > 0 ? (0.4f + 0.6f * s.speed) * moving : 0.0f;
 		if (scrapeFrames > 0) scrapeFrames--;
 		if (offRoadFrames > 0) offRoadFrames--;
 		if (!s.engineOn)
