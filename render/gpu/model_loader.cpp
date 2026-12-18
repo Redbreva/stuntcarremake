@@ -533,15 +533,19 @@ bool LoadCockpitModel( const char *path, CockpitModel &cockpit, bool superLeague
 		apart.push_back( steering );
 	}
 
-	// And the needle of the dial that shows the game's speed, the same way
-	const cgltf_node *needle = FindNode( file.data, "speed_needle" );
-	if (needle && needle->mesh)
+	// And the dials' needles, the same way: the game's speed, the engine's revs and the car's height
+	const char *needles[COCKPIT_NEEDLES] = { "speed_needle", "revs_needle", "height_needle" };
+	for (int k = 0; k < COCKPIT_NEEDLES; k++)
 	{
-		Part n = LoadPart( needle, superLeague );
-		loaded.needle.swap( n.vertices );
-		loaded.needleCentre = n.centre;
-		loaded.needleAxis = glm::normalize( glm::mat3( WorldOf( needle ) ) * V( 0.0f, 1.0f, 0.0f ) );
-		apart.push_back( needle );
+		const cgltf_node *needle = FindNode( file.data, needles[k] );
+		if (needle && needle->mesh)
+		{
+			Part n = LoadPart( needle, superLeague );
+			loaded.needle[k].swap( n.vertices );
+			loaded.needleCentre[k] = n.centre;
+			loaded.needleAxis[k] = glm::normalize( glm::mat3( WorldOf( needle ) ) * V( 0.0f, 1.0f, 0.0f ) );
+			apart.push_back( needle );
+		}
 	}
 	AddBody( loaded.body, file.data, apart, superLeague );
 
