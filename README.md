@@ -7,18 +7,19 @@ This is a port to Linux, macOS, OpenPandora and the web of Stunt Car Racer Remak
 ## What each build can do
 
 Apart from Windows, the builds use SDL for the window, keyboard and gamepads,
-either SDL2 or the older SDL 1.2. The macOS and web builds always use SDL2.
+either SDL2 or the older SDL 1.2. The web build always uses SDL2, and the macOS
+build SDL2 unless it is built with SDL 3 (see Building).
 Linux uses SDL 1.2 unless it is built with `-DSTUNT_SDL2=ON` (see Building).
 This README calls the builds that use SDL2 "SDL2 builds".
 
 | | Windows | macOS | Linux, SDL2 | Linux, SDL 1.2 | Web |
 | --- | --- | --- | --- | --- | --- |
 | Resizable window | Yes | Yes | Yes | No | Yes |
-| Gamepad | Yes | Yes | Yes | No | Yes (untested) |
-| Gamepad in the menus | Yes (untested) | Yes | Yes | No | Yes (untested) |
-| Gamepad D-pad for turning | No | Yes | Yes | No | Yes (untested) |
+| Gamepad | Yes | Yes | Yes | No | Yes |
+| Gamepad in the menus | Yes (untested) | Yes | Yes | No | Yes |
+| Gamepad D-pad for turning | No | Yes | Yes | No | Yes |
 | Smooth drawing | No | Yes | Yes | No | No |
-| Sound volume | No | Yes | Yes | Yes | Yes (untested) |
+| Sound volume | No | Yes | Yes | Yes | Yes |
 | Settings are saved | Yes (untested) | Yes | Yes | Yes | No |
 
 The other platforms (Pandora, Pyra, ODROID, CHIP) use SDL 1.2 by default.
@@ -83,12 +84,16 @@ emcmake cmake -S . -B build-emscripten -DSTUNT_PLATFORM=EMSCRIPTEN
 cmake --build build-emscripten
 ```
 
-The web build is written to `docs/index.html`. gl4es is expected at `../gl4es`;
+The web build is written to `docs/index.html`; the build creates that directory
+itself, and nothing is committed there. gl4es is expected at `../gl4es`;
 override this with `-DSTUNT_GL4ES_DIR=<path>`.
 
 You can play the Emscripten version, built using
 [gl4es](https://github.com/ptitSeb/gl4es) here:
 [Web version](http://ptitseb.github.io/stuntcarremake/)
+
+The published page is built by the workflow on master and deployed to GitHub
+Pages, so it is not a file of this repository.
 
 Some code (the OpenAL part) come from Forsaken/ProjectX port by chino.
 
@@ -204,12 +209,25 @@ On Pandora:
 
 ## Hi-res version
 
-https://github.com/user-attachments/assets/5bbd790e-c9ef-4b28-982f-3172ece8f77c
+https://github.com/user-attachments/assets/38e85f78-3672-4c44-b4fe-8514e5cd0035
+
+A short clip, drawn frame by frame from the game's recorded races: the menus, the car, the
+cockpit, then sparks and dust. The outside shots use the outside camera, which only debug
+builds have for now. There is a [longer version at full size](https://youtu.be/PLxV6Mey1vo).
 
 An optional renderer with detailed cars, a 3D cockpit, scenery and shadows, and
 sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
 the Windows or web builds. F5 shows the frame rate.
+
+It also draws:
+
+- sparks when a car scrapes along an edge or drags along wrecked, and dust clouds when it
+  runs off the track, in 3D, from the car that makes them (the classic picture has them
+  too, as the Amiga drew them);
+- each wheel resting on the road as the suspension moves, with a soft shadow under the car;
+- in the cockpit, a rev counter and an altimeter (the tyres' height above the ground)
+  beside the speed display.
 
 In these builds the menus are panels with the keys on them, over the hi-res and
 the classic picture. With a gamepad connected they show its buttons, with the

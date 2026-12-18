@@ -846,6 +846,200 @@ static void AddChain(TRANSFORMEDTEXVERTEX *pVertices, float x, float bottom, flo
 		if (pVertices[i].v == atlas_ty1[eChain]) pVertices[i].v = v;
 }
 
+/*	======================================================================================= */
+/*	Sparks and dust clouds (Amiga StuntCarRacer's draw.sparks, draw.dust.clouds and		*/
+/*	sparks.or.clouds)																		*/
+/*																							*/
+/*	Drawn over the view as on the Amiga, under the cockpit. Sparks: up to 32, 2 by 2 pixels,	*/
+/*	when the car scrapes an edge or drags on the road wrecked; they start behind the		*/
+/*	engine, fly up and out from the middle and fall back, more fiercely the faster the car	*/
+/*	goes. Dust: up to 16 clouds when the car is off the track, rising more gently. The		*/
+/*	Amiga's eight cloud pictures aren't in its source, so these are new (in the atlas).		*/
+/*																							*/
+/*	The game asks for them on the ticks they're due (DrawSparks and DrawDustClouds in		*/
+/*	Car_Behaviour.cpp) and they move once per physics step, as the Amiga moved them once	*/
+/*	per frame. They use random numbers of their own: the opponent shares rand().			*/
+/*	======================================================================================= */
+
+#define	NUM_SPARKS			(32)
+#define	NUM_CLOUDS			(16)
+#define	SPARK_DEAD			(210)		// a y that isn't drawn: the spark starts again
+#define	SPARK_VIEW_X		(32)		// the Amiga's view (current.scene) was 256 by 128 pixels,
+#define	SPARK_VIEW_Y		(16)		// 32 in from the left of the screen and 16 down
+#define	DUST_TEXELS			(3.0f)		// atlas texels per Amiga pixel, for the clouds
+
+// Amiga words, so that they wrap and compare as they did there. Sparks and clouds share them.
+static unsigned short spark_x[NUM_SPARKS], spark_y[NUM_SPARKS], spark_x_speed[NUM_SPARKS], spark_y_speed[NUM_SPARKS];
+static bool sparks_wanted = false, sparks_dust = false, sparks_touching = false;
+static long sparks_ferocity = 0;
+static bool sparks_shown = false, shown_dust = false;
+static long shown_count = 0;
+static unsigned long sparks_steps = 0;		// main.loop.count, which picks the clouds' pictures
+static unsigned short shown_x[NUM_SPARKS*2], shown_y[NUM_SPARKS*2];
+static unsigned char shown_picture[NUM_SPARKS*2];
+
+// TAB.60fac: which of the eight pictures a cloud shows
+static const unsigned char cloud_pictures[16] = { 3,6,7,2,1,5,0,4,0,5,1,2,7,6,2,7 };
+
+static unsigned long SparkRandom( void )
+{
+	static unsigned long seed = 0x2545F491;
+	seed = seed * 1103515245UL + 12345UL;
+	return (seed >> 16) & 0x7fff;
+}
+
+static void ResetSparks( void )
+{
+	for (int i = 0; i < NUM_SPARKS; i++)
+		spark_y[i] = SPARK_DEAD;
+}
+
+// draw.spark: note the spark or cloud to be drawn, or end it (false) if it has left the view
+static bool ShowSpark( int i )
+{
+	if ((spark_y[i] >= 128) || (spark_x[i] >= 256) || (spark_y[i] < 1) || (!sparks_dust && (spark_x[i] >= 0xfe)))
+	{
+		spark_y[i] = SPARK_DEAD;
+		return false;
+	}
+	if (shown_count < NUM_SPARKS*2)
+	{
+		shown_x[shown_count] = spark_x[i];
+		shown_y[shown_count] = spark_y[i];
+		shown_picture[shown_count] = cloud_pictures[(i + sparks_steps) & 15];
+		shown_count++;
+	}
+	return true;
+}
+
+// From DrawSparks and DrawDustClouds (Car_Behaviour.cpp), on each tick they're due. ferocity:
+// from the car's speed, 1 to 50 for sparks, up to 16 for dust
+void WantSparks( bool dust, long ferocity, bool touching_road )
+{
+	sparks_wanted = true;
+	sparks_dust = dust;
+	sparks_ferocity = ferocity;
+	sparks_touching = touching_road;
+}
+
+// After DrawOtherGraphics, every tick. moved: the physics ran on this tick
+void StepSparks( bool moved )
+{
+	static bool first = true;
+	if (first)
+	{
+		ResetSparks();
+		first = false;
+	}
+
+	if (!moved)
+		return;
+	sparks_steps++;
+	bool wanted = sparks_wanted;
+	sparks_wanted = false;
+
+	sparks_shown = false;
+	if (!wanted)
+		return;					// none drawn this step (no.sparks)
+
+	if (!sparks_touching)
+	{
+		ResetSparks();			// initialise.sparks.table
+		return;
+	}
+
+	sparks_shown = true;
+	shown_dust = sparks_dust;
+	shown_count = 0;
+	const int count = sparks_dust ? NUM_CLOUDS : NUM_SPARKS;
+
+	// Those already flying
+	for (int i = count-1; i >= 0; i--)
+	{
+		if (ShowSpark( i ))
+		{
+			spark_y_speed[i] += 2;
+			spark_y[i] += spark_y_speed[i];
+			spark_x[i] += spark_x_speed[i];
+		}
+	}
+
+	// New ones in place of those that have gone
+	for (int i = count-1; i >= 0; i--)
+	{
+		if (spark_y[i] < 128)
+			continue;
+		unsigned short up = static_cast<unsigned short>((sparks_ferocity >> (sparks_dust ? 1 : 2)) + (SparkRandom() & 7));
+		spark_y_speed[i] = static_cast<unsigned short>(~up);
+		if (sparks_dust)
+		{
+			// draw.spark2: anywhere across the view
+			spark_x[i] = static_cast<unsigned short>(SparkRandom() & 0xff);
+			spark_y[i] = static_cast<unsigned short>((SparkRandom() & 7) + 118);
+		}
+		else
+		{
+			spark_x[i] = static_cast<unsigned short>((SparkRandom() & 0x7f) + 64);
+			spark_y[i] = static_cast<unsigned short>((SparkRandom() | 0xfff8) + 127);
+		}
+		spark_x_speed[i] = static_cast<unsigned short>(static_cast<short>(spark_x[i] - 128) >> 3);
+		ShowSpark( i );
+	}
+}
+
+// For the hi-res picture (core/game_state.cpp): what the classic picture draws for the latest
+// physics step, 0 nothing, 1 sparks, 2 dust clouds; and how fierce they are
+int SparksShown( long *ferocity )
+{
+	*ferocity = sparks_shown ? sparks_ferocity : 0;
+	return !sparks_shown ? 0 : (shown_dust ? 2 : 1);
+}
+
+// Over the view, before the cockpit is drawn over them: yellow, with a white corner
+static void DrawSparkPixels( float wide, float scaleX, float scaleY )
+{
+	if (!sparks_shown || shown_dust)
+		return;
+	for (long i = 0; i < shown_count; i++)
+	{
+		float x = wide + SPARK_VIEW_X + shown_x[i];
+		float y = static_cast<float>(SPARK_VIEW_Y + shown_y[i]);
+		long x1 = lround( x * 2.0f * scaleX ), x2 = lround( (x + 2.0f) * 2.0f * scaleX ) - 1;
+		long xm = lround( (x + 1.0f) * 2.0f * scaleX );
+		long y1 = lround( (y - 1.0f) * 2.4f * scaleY ), y2 = lround( (y + 1.0f) * 2.4f * scaleY ) - 1;
+		long ym = lround( y * 2.4f * scaleY ) - 1;
+		DrawFilledRectangle( x1, y1, x2, y2, SCRGB(SCR_BASE_COLOUR+3) );
+		if (xm <= x2 && y1 <= ym)
+			DrawFilledRectangle( xm, y1, x2, ym, SCRGB(SCR_BASE_COLOUR+15) );
+	}
+}
+
+// The clouds, first in the cockpit's own list so that the cockpit is drawn over them. Each hangs
+// from its point, centred on it, and nothing below the Amiga's view is drawn
+static void AddClouds( TRANSFORMEDTEXVERTEX *pVertices, float wide, float scaleX, float scaleY )
+{
+	if (!sparks_shown || !shown_dust)
+		return;
+	for (long i = 0; i < shown_count; i++)
+	{
+		const int picture = eDust0 + shown_picture[i];
+		const float w = (atlas_tx2[picture] - atlas_tx1[picture]) * 1024.0f / DUST_TEXELS;		// Amiga pixels
+		const float h = fabsf( atlas_ty2[picture] - atlas_ty1[picture] ) * 1024.0f / DUST_TEXELS;
+		const float left = wide + SPARK_VIEW_X + shown_x[i] - w/2.0f;
+		const float top = static_cast<float>(SPARK_VIEW_Y + shown_y[i]);
+		const float limit = static_cast<float>(SPARK_VIEW_Y + 128);
+		const float bottom = (top + h > limit) ? limit : top + h;
+		const int first = cockpit_vtx;
+		AddQuad( pVertices, left*2.0f*scaleX, top*2.4f*scaleY, (left+w)*2.0f*scaleX, bottom*2.4f*scaleY, 0.7f, picture, 0, 1 );
+		if (bottom < top + h)
+		{
+			const float v = atlas_ty1[picture] + (atlas_ty2[picture]-atlas_ty1[picture])*(bottom-top)/h;
+			for (int k = first; k < cockpit_vtx; k++)
+				if (pVertices[k].v == atlas_ty2[picture]) pVertices[k].v = v;
+		}
+	}
+}
+
 #ifdef linux
 extern int GL_MSAA;
 #endif
@@ -874,6 +1068,7 @@ void DrawCockpit (IDirect3DDevice9 *pd3dDevice)
 	}
 	old_leftwheel = (front_left_amount_below_road>>6);
 	float Wide = wideScreen ? COCKPIT_WIDESCREEN_OFFSET : 0.0f;
+	AddClouds(pVertices, Wide, scaleX, scaleY);
 	float X1 = (Wide+COCKPIT_WHEEL_LEFT_OFFSET)*2*scaleX, X2 = ((Wide+COCKPIT_WHEEL_LEFT_OFFSET)*2+2*COCKPIT_WHEEL_WIDTH)*scaleX;
 	float Y1 = (480.0f-COCKPIT_WHEEL_HEIGHT*2.4f-COCKPIT_WHEEL_BOTTOM_GAP*2.4f)*scaleY, Y2 = (480.0f-COCKPIT_WHEEL_BOTTOM_GAP*2.4f)*scaleY;
 	Y1-=old_leftwheel*scaleY;
@@ -951,6 +1146,8 @@ void DrawCockpit (IDirect3DDevice9 *pd3dDevice)
 
 	pd3dDevice->SetRenderState( D3DRS_ZENABLE, FALSE );
 	pd3dDevice->SetRenderState( D3DRS_CULLMODE, D3DCULL_NONE );
+
+	DrawSparkPixels( Wide, scaleX, scaleY );
 	
 	pd3dDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
 	pd3dDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);

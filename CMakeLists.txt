@@ -46,6 +46,8 @@ set_property(CACHE STUNT_PLATFORM PROPERTY STRINGS
     LINUX PANDORA PYRA ODROID ODROIDN1 CHIP EMSCRIPTEN WINDOWS MACOS)
 
 set(STUNT_LINUX_PLATFORMS LINUX PANDORA PYRA ODROID ODROIDN1 CHIP)
+# Targets whose libGL.so.1 is gl4es rather than a GLVND dispatch stub
+set(STUNT_GL4ES_PLATFORMS PANDORA PYRA ODROID ODROIDN1 CHIP)
 
 if(STUNT_PLATFORM STREQUAL "WINDOWS")
     if(NOT WIN32)
@@ -274,6 +276,9 @@ elseif(STUNT_PLATFORM STREQUAL "CHIP")
     list(APPEND STUNT_PLATFORM_LINK_OPTIONS -mcpu=cortex-a8 -mfpu=neon -mfloat-abi=hard)
 elseif(STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
     list(APPEND STUNT_PLATFORM_DEFINITIONS linux USE_SDL2 SOUND_OPENAL)
+    # The SDL ports are only needed at link time, but emcc adds their headers to the
+    # search path when it sees the flags while compiling, so they go on both sides.
+    list(APPEND STUNT_PLATFORM_COMPILE_OPTIONS -sUSE_SDL=2 -sUSE_SDL_TTF=2)
 elseif(STUNT_PLATFORM STREQUAL "MACOS")
     # The sources use "linux" to mean "not Windows"
     list(APPEND STUNT_PLATFORM_DEFINITIONS linux MACOS SOUND_OPENAL GL_SILENCE_DEPRECATION)
@@ -313,6 +318,8 @@ if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRI
                 render/gpu/model_loader.h
                 render/gpu/scenery.cpp
                 render/gpu/scenery.h
+                render/gpu/particles.cpp
+                render/gpu/particles.h
                 render/gpu/third_party/cgltf.cpp
                 render/gpu/third_party/cgltf.h
                 render/gpu/gpu_device.cpp
@@ -454,10 +461,14 @@ elseif(STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
         -sUSE_SDL=2
         -sUSE_SDL_TTF=2
         --emrun
-        --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/Tracks"
-        --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/Sounds"
-        --preload-file "${CMAKE_CURRENT_SOURCE_DIR}/Bitmap"
-        --embed-file "${CMAKE_CURRENT_SOURCE_DIR}/DejaVuSans-Bold.ttf"
+        # The @ destinations give the virtual paths the game asks for, whatever the
+        # build directory is. The = form keeps CMake from merging the repeated flags
+        # into a single one, and everything is preloaded because file_packager refuses
+        # to mix --preload and --embed in the same package.
+        --preload-file=${CMAKE_CURRENT_SOURCE_DIR}/Tracks@Tracks
+        --preload-file=${CMAKE_CURRENT_SOURCE_DIR}/Sounds@Sounds
+        --preload-file=${CMAKE_CURRENT_SOURCE_DIR}/Bitmap@Bitmap
+        --preload-file=${CMAKE_CURRENT_SOURCE_DIR}/DejaVuSans-Bold.ttf@DejaVuSans-Bold.ttf
         --shell-file "${CMAKE_CURRENT_SOURCE_DIR}/template.html"
     )
     set_target_properties(stuntcarracer PROPERTIES
@@ -466,6 +477,13 @@ elseif(STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/docs"
     )
 else()
+    # On the gl4es targets, libGL.so.1 is gl4es. CMake would otherwise prefer the
+    # GLVND split libraries, which bind the GL symbols to libOpenGL before libGL
+    # is reached, so gl4es is bypassed and nothing is drawn.
+    if(NOT DEFINED OpenGL_GL_PREFERENCE AND STUNT_PLATFORM IN_LIST STUNT_GL4ES_PLATFORMS)
+        set(OpenGL_GL_PREFERENCE "LEGACY")
+    endif()
+
     find_package(OpenGL REQUIRED)
     find_package(PkgConfig REQUIRED)
 
