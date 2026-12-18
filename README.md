@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/f135342f-9763-472e-89ba-c8737e9d6a69
-
 # stuntcarremake
 
 [![stuntcarremake build status](https://github.com/ptitSeb/stuntcarremake/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/ptitSeb/stuntcarremake/actions/workflows/build.yml "stuntcarremake build status")
