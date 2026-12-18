@@ -275,7 +275,7 @@ void SoundSynth::Render( float *out, int count )
 			float crackle = (Noise() > 0.985f - 0.01f * now.speed) ? Noise() * 3.0f : 0.0f;
 			scrapeLp2 += (grind - scrapeLp2) * 0.5f;		// the top taken off, so it doesn't hiss
 			sparkLp += (crackle - sparkLp) * 0.4f;
-			mix += (scrapeLp2 * 0.3f + sparkLp * 0.08f) * now.scrape * 0.5f;
+			mix += (scrapeLp2 * 0.3f + sparkLp * 0.08f) * now.scrape * 1.5f;	// 1.5: at 0.5 the engine hid it
 		}
 
 		// off the track: a low rumble, and gravel
