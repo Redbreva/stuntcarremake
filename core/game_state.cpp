@@ -38,6 +38,11 @@ extern bool bCrane, drop_start_done;	// Car_Behaviour.cpp
 void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
 void OpponentSoundValues( long *speed, long *acceleration );	// core/opponent_behaviour_unit.cpp
 
+// Lap times, kept as the game steps (RecordGameStep): a clock that runs while racing and not paused
+static double raceClock = 0.0, clockRead = 0.0;
+static long lapSeen[MAX_CARS];
+static float lapStarted[MAX_CARS], lastLap[MAX_CARS];
+
 const GameState &CurrentGameState( void )
 {
 	static GameState state;
@@ -111,6 +116,12 @@ const GameState &CurrentGameState( void )
 	state.race.start_piece = StartLinePiece;
 	state.race.start_time = gameStartTime;
 	state.race.end_time = gameEndTime;
+	state.race.clock = static_cast<float>( raceClock );
+	for (int c = 0; c < state.car_count; c++)
+	{
+		state.cars[c].lap_started = lapStarted[c];
+		state.cars[c].last_lap = lastLap[c];
+	}
 
 	return state;
 }
@@ -156,7 +167,19 @@ void RecordGameStep( bool moved, bool cut )
 		screen = GameScreen( GameMode );
 		stepsStored = 0;
 		steps.known = false;
+		raceClock = 0.0;
+		for (int c = 0; c < MAX_CARS; c++)
+		{
+			lapSeen[c] = 0;
+			lapStarted[c] = lastLap[c] = 0.0f;
+		}
 	}
+
+	// The race clock: the game's own clock while racing (it runs on ticks in a replay), but not while paused
+	double now = DXUTGetTime();
+	if (GameMode == GAME_IN_PROGRESS && !bPaused && now > clockRead)
+		raceClock += now - clockRead;
+	clockRead = now;
 
 	if (moved)
 	{
@@ -170,6 +193,23 @@ void RecordGameStep( bool moved, bool cut )
 						   CarCut( steps.previous.cars[c], steps.latest.cars[c] );
 		steps.cut[PLAYER_CAR] = steps.cut[PLAYER_CAR] || cutNext;	// put back on the track
 		cutNext = false;
+
+		// A car's lap begins as it crosses the line (lap goes up); the first crossing starts lap 1
+		for (int c = 0; c < steps.latest.car_count; c++)
+		{
+			long lap = steps.latest.cars[c].lap;
+			if (lap < lapSeen[c])				// a new race
+			{
+				lapStarted[c] = lastLap[c] = 0.0f;
+			}
+			else if (lap > lapSeen[c])
+			{
+				if (lapSeen[c] >= 1)
+					lastLap[c] = static_cast<float>( raceClock ) - lapStarted[c];
+				lapStarted[c] = static_cast<float>( raceClock );
+			}
+			lapSeen[c] = lap;
+		}
 	}
 
 	if (cut)

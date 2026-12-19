@@ -46,6 +46,21 @@ static const float HEIGHT_LABEL[][4] =
 	{ 0.35f, -0.85f, 0.8f, -1.35f }, { -0.8f, -1.35f, 0.8f, -1.35f }
 };
 
+// The lap-time display's labels, the same way (from the bottom middle of each word): "LAP" above it,
+// "LAST" below. The same as in Models/src/build_cockpit.py
+static const float LAP_LABEL[][4] =
+{
+	{ -0.71f, 0.6f, -0.71f, 0.0f }, { -0.71f, 0.0f, -0.33f, 0.0f }, { -0.19f, 0.0f, 0.0f, 0.6f }, { 0.0f, 0.6f, 0.19f, 0.0f },
+	{ -0.11f, 0.22f, 0.11f, 0.22f }, { 0.33f, 0.0f, 0.33f, 0.6f }, { 0.33f, 0.6f, 0.71f, 0.6f }, { 0.71f, 0.6f, 0.71f, 0.3f },
+	{ 0.71f, 0.3f, 0.33f, 0.3f }
+};
+static const float LAST_LABEL[][4] =
+{
+	{ -0.97f, 0.6f, -0.97f, 0.0f }, { -0.97f, 0.0f, -0.59f, 0.0f }, { -0.45f, 0.0f, -0.26f, 0.6f }, { -0.26f, 0.6f, -0.07f, 0.0f },
+	{ -0.37f, 0.22f, -0.15f, 0.22f }, { 0.45f, 0.6f, 0.07f, 0.6f }, { 0.07f, 0.6f, 0.07f, 0.3f }, { 0.07f, 0.3f, 0.45f, 0.3f },
+	{ 0.45f, 0.3f, 0.45f, 0.0f }, { 0.45f, 0.0f, 0.07f, 0.0f }, { 0.59f, 0.6f, 0.97f, 0.6f }, { 0.78f, 0.6f, 0.78f, 0.0f }
+};
+
 void BuildCockpitModel( CockpitModel &c, bool superLeague )
 {
 	const unsigned FRAME_PAINT = superLeague ? 0x6f6fc0 : 0x8f1d22;
@@ -141,7 +156,7 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 	{
 		V p = panel( (u * 2.0f - 1.0f) * dw, 0.1f + v * 0.62f );
 		return p + V( 0.0f, 0.15f, -0.25f );
-	}, DISPLAY, false );
+	}, DISPLAY, false, 1.0f, 0.5f );		// the instruments texture's top half (the lap times have the bottom)
 	{
 		std::vector<V> bezel = { panel( -dw - 0.5f, 0.07f ), panel( dw + 0.5f, 0.07f ), panel( dw + 0.5f, 0.76f ), panel( -dw - 0.5f, 0.76f ), panel( -dw - 0.5f, 0.07f ) };
 		for (size_t i = 0; i < bezel.size(); i++)
@@ -158,6 +173,63 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 			V at = panel( s * (dw + 3.6f + k * 5.4f), 0.36f ) + V( 0.0f, 0.1f, -0.2f );
 			V normal = glm::normalize( glm::cross( panel( 1.0f, 0.0f ) - panel( 0.0f, 0.0f ), panel( 0.0f, 1.0f ) - panel( 0.0f, 0.0f ) ) );
 			if (normal.z > 0.0f) normal = -normal;
+			if (s < 0 && k == 1)
+			{
+				// In place of a fourth dial, the lap times on a red LED display: a black housing standing out
+				// from the panel, its glass (showing part of the instruments texture, LAP_TEXTURE) in a chrome
+				// bezel, with "LAP" above and "LAST" below
+				const V right( 1.0f, 0.0f, 0.0f ), up = glm::normalize( panel( 0.0f, 0.0f ) - panel( 0.0f, 1.0f ) );
+				V middle = at + right * LAP_SHIFT;
+				// a box on the panel: its middle across, up and out from the display's middle, its half sizes
+				// (built flat and turned onto the panel)
+				auto onPanelBox = [&]( float x, float y, float out, const V &half, float radius, const Material &m )
+				{
+					ModelBuilder h;
+					h.RoundedBox( V( 0.0f ), half, radius, m, 2 );
+					glm::mat4 onPanel( glm::vec4( -right, 0.0f ), glm::vec4( up, 0.0f ), glm::vec4( normal, 0.0f ),
+									   glm::vec4( middle + right * x + up * y + normal * out, 1.0f ) );
+					for (ModelVertex v : h.vertices)
+					{
+						glm::vec3 p = glm::vec3( onPanel * glm::vec4( v.x, v.y, v.z, 1.0f ) ), n = glm::mat3( onPanel ) * glm::vec3( v.nx, v.ny, v.nz );
+						v.x = p.x; v.y = p.y; v.z = p.z;
+						v.nx = n.x; v.ny = n.y; v.nz = n.z;
+						b.vertices.push_back( v );
+					}
+				};
+				onPanelBox( 0.0f, 0.0f, 0.3f, V( LAP_HALF_W + 0.5f, LAP_HALF_H + 0.5f, 0.3f ), 0.15f, BLACK );
+				size_t first = b.vertices.size();
+				b.Surface( 1, 1, [&]( float u, float v )
+				{
+					return middle + normal * 0.61f + right * ((u * 2.0f - 1.0f) * LAP_HALF_W) + up * ((1.0f - v * 2.0f) * LAP_HALF_H);
+				}, DISPLAY, false );
+				for (size_t i = first; i < b.vertices.size(); i++)
+				{
+					ModelVertex &m = b.vertices[i];
+					float x = LAP_TEXTURE[0] + m.u * (LAP_TEXTURE[2] - LAP_TEXTURE[0]);
+					float y = LAP_TEXTURE[1] + m.v * (LAP_TEXTURE[3] - LAP_TEXTURE[1]);
+					m.u = x / INSTRUMENTS_WIDTH;
+					m.v = y / INSTRUMENTS_HEIGHT;
+				}
+				// the bezel: four straight chrome bars round the glass (a tube round the corners would twist
+				// along the sides)
+				const float bw = LAP_HALF_W + 0.25f, bh = LAP_HALF_H + 0.25f;
+				onPanelBox( 0.0f, bh, 0.68f, V( LAP_HALF_W + 0.5f, 0.25f, 0.225f ), 0.18f, CHROME );
+				onPanelBox( 0.0f, -bh, 0.68f, V( LAP_HALF_W + 0.5f, 0.25f, 0.225f ), 0.18f, CHROME );
+				onPanelBox( bw, 0.0f, 0.68f, V( 0.25f, LAP_HALF_H + 0.5f, 0.225f ), 0.18f, CHROME );
+				onPanelBox( -bw, 0.0f, 0.68f, V( 0.25f, LAP_HALF_H + 0.5f, 0.225f ), 0.18f, CHROME );
+				auto word = [&]( const float (*strokes)[4], int count, float y )
+				{
+					for (int i = 0; i < count; i++)
+					{
+						V from = middle + normal * 0.25f + right * strokes[i][0] + up * (strokes[i][1] + y);
+						V to = middle + normal * 0.25f + right * strokes[i][2] + up * (strokes[i][3] + y);
+						b.Tube( { from, to }, 0.035f, 6, MakeMaterial( 0xc8d8dc, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
+					}
+				};
+				word( LAP_LABEL, sizeof(LAP_LABEL) / sizeof(LAP_LABEL[0]), LAP_HALF_H + 0.75f );
+				word( LAST_LABEL, sizeof(LAST_LABEL) / sizeof(LAST_LABEL[0]), -LAP_HALF_H - 1.35f );
+				continue;
+			}
 			b.Lathe( { glm::vec2( 0.0f, 0.0f ), glm::vec2( 2.0f, 0.0f ), glm::vec2( 2.3f, 0.35f ), glm::vec2( 2.3f, 0.6f ), glm::vec2( 2.0f, 0.7f ) },
 					 at, normal, 24, CHROME );
 			b.Lathe( { glm::vec2( 0.0f, 0.62f ), glm::vec2( 1.95f, 0.62f ) }, at, normal, 24, MakeMaterial( 0x0d1012, 0.0f, 0.05f, PATTERN_VISOR ) );

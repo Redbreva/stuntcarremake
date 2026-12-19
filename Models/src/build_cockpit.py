@@ -103,10 +103,11 @@ def build_display(mats, panel_fn, dw_cm, vy0, vy1):
     # Winding (BL, TL, TR, BR) faces +Y/+Z toward the driver
     f = bm.faces.new((v_bl, v_tl, v_tr, v_br))
     # Blender UV (0,1)=top-left -> exported glTF UV (0,0)=top-left, (1,1)=bottom-right
-    f.loops[0][uv_layer].uv = (0.0, 0.0)
+    # (the top half of the instruments texture: the lap-time display has the bottom half)
+    f.loops[0][uv_layer].uv = (0.0, 0.5)
     f.loops[1][uv_layer].uv = (0.0, 1.0)
     f.loops[2][uv_layer].uv = (1.0, 1.0)
-    f.loops[3][uv_layer].uv = (1.0, 0.0)
+    f.loops[3][uv_layer].uv = (1.0, 0.5)
 
     return create_mesh_object("display", bm, mats["display"], smooth=False)
 
@@ -129,6 +130,19 @@ def _letters():
 
 
 REVS_LABEL = _letters()
+# The lap-time display's labels, the same way (in cm, from the bottom middle of each word): "LAP" above
+# it, "LAST" below. The same as in render/gpu/cockpit_model.cpp.
+LAP_LABEL = [((-0.71, 0.6), (-0.71, 0.0)), ((-0.71, 0.0), (-0.33, 0.0)), ((-0.19, 0.0), (0.0, 0.6)), ((0.0, 0.6), (0.19, 0.0)),
+             ((-0.11, 0.22), (0.11, 0.22)), ((0.33, 0.0), (0.33, 0.6)), ((0.33, 0.6), (0.71, 0.6)), ((0.71, 0.6), (0.71, 0.3)),
+             ((0.71, 0.3), (0.33, 0.3))]
+LAST_LABEL = [((-0.97, 0.6), (-0.97, 0.0)), ((-0.97, 0.0), (-0.59, 0.0)), ((-0.45, 0.0), (-0.26, 0.6)), ((-0.26, 0.6), (-0.07, 0.0)),
+              ((-0.37, 0.22), (-0.15, 0.22)), ((0.45, 0.6), (0.07, 0.6)), ((0.07, 0.6), (0.07, 0.3)), ((0.07, 0.3), (0.45, 0.3)),
+              ((0.45, 0.3), (0.45, 0.0)), ((0.45, 0.0), (0.07, 0.0)), ((0.59, 0.6), (0.97, 0.6)), ((0.78, 0.6), (0.78, 0.0))]
+# The lap-time display: its middle from the dial's place (cm, to the right), its glass's half width and
+# height, and where it shows in the instruments texture (1024 by 512 pixels: the main display has the top
+# half). The same as in render/gpu/cockpit_model.cpp and BuildDisplay (render/gpu/gpu_renderer.cpp).
+LAP_SHIFT, LAP_HALF_W, LAP_HALF_H = -1.6, 2.8, 1.725
+LAP_TEXTURE = (40.0, 256.0, 456.0, 512.0)
 HEIGHT_LABEL = [((-0.8, -1.35), (-0.3, -0.7)), ((-0.3, -0.7), (0.05, -1.08)), ((0.05, -1.08), (0.35, -0.85)),
                 ((0.35, -0.85), (0.8, -1.35)), ((-0.8, -1.35), (0.8, -1.35))]
 
@@ -283,7 +297,7 @@ def build_cockpit_body(mats):
     # and four times it. Left, inside: the engine's revs, "revs_needle", from bottom left round to
     # the red marks. Right, outside: the car's height, "height_needle", from the amber mark at half
     # past seven (the ground) to half past three (the track's highest road), then into the red for jumps.
-    # The fourth dial is for show.
+    # Left, outside, in place of a fourth dial: the lap times, on a red LED display (LAP_*).
     speed_needle = None
     needles = {(1, 0): "speed_needle", (-1, 0): "revs_needle", (1, 1): "height_needle"}
     face = Matrix((-p_u, -p_v, panel_n)).transposed().to_4x4()  # from a dial's face: y up, z to the driver
@@ -291,6 +305,50 @@ def build_cockpit_body(mats):
     for s in (-1, 1):
         for k in range(2):
             at = panel_fn(s * (dw_cm + 4.3 + k * 5.2), 0.36) + panel_n * 0.001
+            if (s, k) == (-1, 1):
+                # The lap-time display: a black housing standing out from the panel, its glass (showing part
+                # of the instruments texture) in a chrome bezel, "LAP" above and "LAST" below (x to the right,
+                # y up, in cm from the display's middle)
+                place = Matrix.Translation(at) @ face
+
+                def on_face(x, y, z):
+                    return place @ Vector((-(LAP_SHIFT + x) / 100, y / 100, z))
+
+                bm = bmesh.new()
+                uv_layer = bm.loops.layers.uv.verify()
+                housing = create_rounded_box("LapDisplayHousing", (0.0, 0.0, 0.0), (LAP_HALF_W / 100 + 0.005, LAP_HALF_H / 100 + 0.005, 0.003),
+                                             0.0015, mats["rubber_black"], segments=2)
+                housing.data.transform(place @ Matrix.Translation((-LAP_SHIFT / 100, 0.0, 0.003)))
+                parts.append(housing)
+                corners = [on_face(-LAP_HALF_W, -LAP_HALF_H, 0.0061), on_face(-LAP_HALF_W, LAP_HALF_H, 0.0061),
+                           on_face(LAP_HALF_W, LAP_HALF_H, 0.0061), on_face(LAP_HALF_W, -LAP_HALF_H, 0.0061)]
+                lap_face = bm.faces.new([bm.verts.new(c) for c in corners])
+                u0, t0, u1, t1 = LAP_TEXTURE
+                # (Blender's v is up from the bottom: glTF's, down from the top, is 1 - v)
+                uvs = [(u0, t1), (u0, t0), (u1, t0), (u1, t1)]
+                for lp, (px, py) in zip(lap_face.loops, uvs):
+                    lp[uv_layer].uv = (px / 1024.0, 1.0 - py / 512.0)
+                if lap_face.normal.dot(panel_n) < 0:
+                    lap_face.normal_flip()
+                parts.append(create_mesh_object("LapDisplay", bm, mats["display"], smooth=False))
+                # the bezel: four straight chrome bars round the glass (a tube swept round the corners
+                # would twist along the sides)
+                bars = [(0.0, LAP_HALF_H + 0.25, LAP_HALF_W + 0.5, 0.25), (0.0, -LAP_HALF_H - 0.25, LAP_HALF_W + 0.5, 0.25),
+                        (LAP_HALF_W + 0.25, 0.0, 0.25, LAP_HALF_H + 0.5), (-LAP_HALF_W - 0.25, 0.0, 0.25, LAP_HALF_H + 0.5)]
+                for i, (bx, by, hx, hy) in enumerate(bars):
+                    bar = create_rounded_box(f"LapDisplayBezel_{i}", (0.0, 0.0, 0.0), (hx / 100, hy / 100, 0.00225), 0.0018, mats["chrome"], segments=2)
+                    bar.data.transform(place @ Matrix.Translation((-(LAP_SHIFT + bx) / 100, by / 100, 0.0068)))
+                    parts.append(bar)
+                for word, strokes, y in (("Lap", LAP_LABEL, LAP_HALF_H + 0.75), ("Last", LAST_LABEL, -LAP_HALF_H - 1.35)):
+                    for i, ((ax, ay), (bx, by)) in enumerate(strokes):
+                        a, b = on_face(ax, ay + y, 0.0), on_face(bx, by + y, 0.0)
+                        mid = place.inverted() @ ((a + b) / 2)
+                        dx, dy = bx - ax, by - ay
+                        length = math.hypot(dx, dy) / 100
+                        box = create_rounded_box(f"{word}Label_{i}", (0.0, 0.0, 0.0), (0.00035, length / 2 + 0.00035, 0.0003), 0.0001, mats["glow_marks"], segments=1)
+                        box.data.transform(place @ Matrix.Translation((mid.x, mid.y, 0.0024)) @ Matrix.Rotation(math.atan2(dx, dy), 4, "Z"))
+                        parts.append(box)
+                continue
             bezel_prof = [
                 (0.000, 0.000),
                 (0.020, 0.000),

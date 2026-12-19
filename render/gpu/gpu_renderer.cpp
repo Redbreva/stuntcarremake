@@ -1969,7 +1969,70 @@ struct GpuRenderer : public IRenderer
 		// boost light
 		AddRectangle( 860, 190, 1000, 228, -1, 0, -1, 0, p.boost_on ? 0xff5a10 : 0x1c1612 );
 		AddText( dialSmallFont, 880, 194, p.boost_on ? WHITE : DIM, "BOOST" );
+
+		// The lap times, on the LED display left of the rev counter (the texture's bottom half): this
+		// lap's, counting, above; the last whole lap's below. Dashes when there isn't one
+		const CarView &car = ShownCar( state );
+		const float lapTop = LAP_TEXTURE[1], lapBottom = LAP_TEXTURE[3];
+		AddRectangle( 0.0f, lapTop, LAP_TEXTURE[2] + 8.0f, lapBottom, -1, 0, -1, 0, 0x080303 );
+		float current = car.lap >= 1 ? state.race.clock - car.lap_started : 0.0f;
+		bool counting = !state.race.finished;
+		AddLapTime( lapTop + 24.0f, counting ? current : -1.0f );
+		AddLapTime( lapTop + 140.0f, car.last_lap > 0.0f ? car.last_lap : -1.0f );
 		textLayer = ON_SCREEN;
+	}
+
+	// A lap time on the LED display, as m:ss.hh in seven-segment digits, its top at y (pixels in the
+	// instruments texture); below 0 for dashes. Centred in the glass
+	void AddLapTime( float y, float seconds )
+	{
+		const float h = 92.0f, w = 46.0f, t = 11.0f, gap = 2.0f, space = 8.0f, dot = 16.0f;
+		const unsigned LIT = 0xff2a10, UNLIT = 0x260806;
+		// a, b, c, d, e, f, g, for 0 to 9; the last is a dash
+		static const unsigned char SEGMENTS[11] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f, 0x40 };
+		int digits[5] = { 10, 10, 10, 10, 10 };
+		if (seconds >= 0.0f)
+		{
+			long hundredths = static_cast<long>( seconds * 100.0f );
+			if (hundredths > 59999) hundredths = 59999;			// 9:59.99
+			digits[0] = static_cast<int>( hundredths / 6000 );
+			digits[1] = static_cast<int>( hundredths / 1000 % 6 );
+			digits[2] = static_cast<int>( hundredths / 100 % 10 );
+			digits[3] = static_cast<int>( hundredths / 10 % 10 );
+			digits[4] = static_cast<int>( hundredths % 10 );
+		}
+		float middle = (LAP_TEXTURE[0] + LAP_TEXTURE[2]) * 0.5f;
+		float x = middle - (5 * w + 2 * dot + 6 * space) * 0.5f;
+		for (int i = 0; i < 5; i++)
+		{
+			unsigned on = SEGMENTS[digits[i]];
+			const float l = x, r = x + w, m = y + h * 0.5f, b = y + h;
+			const float edges[7][4] =
+			{
+				{ l + t * 0.5f + gap, y, r - t * 0.5f - gap, y + t },					// a
+				{ r - t, y + t * 0.5f + gap, r, m - gap },								// b
+				{ r - t, m + gap, r, b - t * 0.5f - gap },								// c
+				{ l + t * 0.5f + gap, b - t, r - t * 0.5f - gap, b },					// d
+				{ l, m + gap, l + t, b - t * 0.5f - gap },								// e
+				{ l, y + t * 0.5f + gap, l + t, m - gap },								// f
+				{ l + t * 0.5f + gap, m - t * 0.5f, r - t * 0.5f - gap, m + t * 0.5f }	// g
+			};
+			for (int k = 0; k < 7; k++)
+				AddRectangle( edges[k][0], edges[k][1], edges[k][2], edges[k][3], -1, 0, -1, 0, (on >> k) & 1 ? LIT : UNLIT );
+			x += w + space;
+			if (i == 0 || i == 2)		// the colon after the minutes, the point after the seconds
+			{
+				float c = x + (dot - t) * 0.5f;
+				if (i == 0)
+				{
+					AddRectangle( c, y + h * 0.28f, c + t, y + h * 0.28f + t, -1, 0, -1, 0, LIT );
+					AddRectangle( c, y + h * 0.66f, c + t, y + h * 0.66f + t, -1, 0, -1, 0, LIT );
+				}
+				else
+					AddRectangle( c, b - t, c + t, b, -1, 0, -1, 0, LIT );
+				x += dot + space;
+			}
+		}
 	}
 
 	// The display drawn into its texture
