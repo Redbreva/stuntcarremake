@@ -163,8 +163,9 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 			b.Lathe( { glm::vec2( 0.0f, 0.62f ), glm::vec2( 1.95f, 0.62f ) }, at, normal, 24, MakeMaterial( 0x0d1012, 0.0f, 0.05f, PATTERN_VISOR ) );
 			// the needles: three dials have the game's (CockpitNeedle), one is for show. The game's speed,
 			// right of the display: straight up at the green mark for the normal one. The engine's revs,
-			// left: from bottom left round to the red marks. The car's height, right outside: once
-			// round, from the amber mark at the top
+			// left: from bottom left round to the red marks. The car's height, right outside: from the
+			// amber mark at half past seven (the ground) to half past three (the track's highest road),
+			// then into the red for jumps
 			int which = s > 0 ? (k == 0 ? NEEDLE_SPEED : NEEDLE_HEIGHT) : (k == 0 ? NEEDLE_REVS : -1);
 			if (which >= 0)
 			{
@@ -190,15 +191,22 @@ void BuildCockpitModel( CockpitModel &c, bool superLeague )
 					for (int m = -2; m <= 2; m++)
 						mark( m * 60.0f, m == 0, m ? 0xc8d8dc : 0x30ff40 );
 				else if (which == NEEDLE_REVS)
+				{
 					for (int m = 0; m <= 9; m++)
 						mark( -135.0f + m * 30.0f, false, m >= 8 ? 0xff2a20 : 0xc8d8dc );
-				if (which == NEEDLE_REVS)
 					label( REVS_LABEL, sizeof(REVS_LABEL) / sizeof(REVS_LABEL[0]) );
+				}
 				else
-					for (int m = 0; m < 10; m++)
-						mark( m * 36.0f, m == 0, m ? 0xc8d8dc : 0xffb020 );
-				if (which == NEEDLE_HEIGHT)
+				{
+					for (int m = 0; m <= 8; m++)
+						mark( -135.0f + m * 30.0f, m == 0 || m == 8, m ? 0xc8d8dc : 0xffb020 );
+					std::vector<V> arc;		// the red, from half past three to half past four
+					for (int d = 105; d <= 135; d += 5)
+						arc.push_back( at + normal * 0.66f + (right * sinf( d * PI / 180.0f ) + up * cosf( d * PI / 180.0f )) * 1.75f );
+					b.Tube( arc, 0.09f, 6, MakeMaterial( 0xff2a20, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
+					mark( 135.0f, false, 0xff2a20 );
 					label( HEIGHT_LABEL, sizeof(HEIGHT_LABEL) / sizeof(HEIGHT_LABEL[0]) );
+				}
 				ModelBuilder n;
 				n.Tube( { up * -0.3f, up * 1.45f }, 0.11f, 8, MakeMaterial( 0xff6a10, 0.0f, 0.4f, PATTERN_GLOW ), true, true );
 				c.needle[which].swap( n.vertices );

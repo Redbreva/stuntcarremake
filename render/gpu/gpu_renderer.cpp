@@ -353,9 +353,14 @@ const float COCKPIT_SPEED_END = kPi * 0.78f;	// and no further than this
 // The rev counter: from three-eighths of a turn left of straight up at no revs, the same right at
 // COCKPIT_REVS_FULL (engineRevs goes up to 4782, into the red marks); it follows quickly
 const float COCKPIT_REVS_FULL = 5000.0f, COCKPIT_REVS_EASE = 0.06f;
-// The altimeter: the height of the car's tyres above the ground, once round for this many units
-// (about 20 m), from the mark at the top
-const float COCKPIT_HEIGHT_TURN = 2000.0f;
+// The altimeter: the height of the car's tyres above the ground, from the amber mark at half past
+// seven (on the ground) round to half past three at the height of the track's highest road, then
+// on into the red towards half past four for jumps from the top (the rev counter's gap), ever more slowly: halfway along it
+// at ALTIMETER_JUMP above the highest road. Most jumps go up to an eighth higher than it; the
+// super league's High Jump two and a half times as high
+const float ALTIMETER_GROUND = -kPi * 3 / 4, ALTIMETER_TOP = kPi * 7 / 12, ALTIMETER_END = kPi * 3 / 4;
+const float ALTIMETER_JUMP = 0.25f;			// of the highest road's height
+const float ALTIMETER_LEAST = 200.0f;		// a track's highest road, for the dial, at least
 
 // A UTF-8 copy of a short wide string (the game's text is plain ASCII)
 void Narrow( const wchar_t *from, char *to, size_t size )
@@ -438,6 +443,7 @@ struct GpuRenderer : public IRenderer
 	// The road's surface, from the track's triangles, for finding the road under the wheels and the camera
 	struct RoadTriangle { glm::vec3 a, b, c; float minX, maxX, minZ, maxZ; };
 	std::vector<RoadTriangle> roadSurface;
+	float highestRoad = 0.0f;				// above the ground (UpdateTrack)
 	Uint64 particleTime;							// when they were last moved (SDL_GetTicksNS), 0 if not yet
 	int width, height;
 	bool reloadModels;						// F8: load Models/*.glb again before the next picture
@@ -1170,6 +1176,7 @@ struct GpuRenderer : public IRenderer
 		ReleaseMesh( track );
 		ReleaseMesh( scenery );
 		roadSurface.clear();
+		highestRoad = 0.0f;
 		trackBuiltFor = state.race.track;
 		trackBuiltSuperLeague = state.race.super_league;
 
@@ -1202,6 +1209,8 @@ struct GpuRenderer : public IRenderer
 					v[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, road );
 				AddRoadSurface( v[0], v[4], v[5] );
 				AddRoadSurface( v[0], v[5], v[1] );
+				for (int k = 0; k < 8; k += 4)
+					highestRoad = std::max( highestRoad, std::max( v[k].y, v[k + 1].y ) - 1.0f );	// the ground is at 1
 
 				// The road, with a line down each edge, except on the start line and on the black
 				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates)
@@ -2057,13 +2066,17 @@ struct GpuRenderer : public IRenderer
 		}
 
 		// The dials' needles, turned clockwise as the driver sees them. The game's speed: straight up
-		// for the normal one, to the left when it's slower. The engine's revs. The car's height, round
-		// and round (not eased: it's already smooth)
+		// for the normal one, to the left when it's slower. The engine's revs. The car's height, from
+		// the ground to the track's highest road and on into the red (not eased: it's already smooth)
+		float top = std::max( highestRoad, ALTIMETER_LEAST );
+		float climb = std::max( 0.0f, height ) / top;
+		float altitude = climb <= 1.0f ? ALTIMETER_GROUND + climb * (ALTIMETER_TOP - ALTIMETER_GROUND)
+									   : ALTIMETER_TOP + (climb - 1.0f) / (climb - 1.0f + ALTIMETER_JUMP) * (ALTIMETER_END - ALTIMETER_TOP);
 		float targets[COCKPIT_NEEDLES] =
 		{
 			glm::clamp( log2f( state.race.speed ) * COCKPIT_SPEED_TURN, -COCKPIT_SPEED_END, COCKPIT_SPEED_END ),
 			(glm::clamp( static_cast<float>(p.revs) / COCKPIT_REVS_FULL, 0.0f, 1.0f ) - 0.5f) * kPi * 1.5f,
-			std::max( 0.0f, height ) / COCKPIT_HEIGHT_TURN * 2 * kPi
+			altitude
 		};
 		const float eases[COCKPIT_NEEDLES] = { COCKPIT_STEERING_EASE, COCKPIT_REVS_EASE, 0.0f };
 		for (int k = 0; k < COCKPIT_NEEDLES; k++)
