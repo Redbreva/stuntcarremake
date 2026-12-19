@@ -3575,27 +3575,29 @@ int main(int argc, const char** argv)
 // For core/GameState.h: the variables of this file that drawing needs
 void FillMainState( GameState *state )
 {
-	state->player.car.x = player1_x;
-	state->player.car.y = player1_y;
-	state->player.car.z = player1_z;
-	state->player.car.x_angle = player1_x_angle;
-	state->player.car.y_angle = player1_y_angle;
-	state->player.car.z_angle = player1_z_angle;
-	state->opponent.x = opponent_x;
-	state->opponent.y = opponent_y;
-	state->opponent.z = opponent_z;
-	state->opponent.x_angle = opponent_x_angle;
-	state->opponent.y_angle = opponent_y_angle;
-	state->opponent.z_angle = opponent_z_angle;
-	state->camera.x = viewpoint1_x;
-	state->camera.y = viewpoint1_y;
-	state->camera.z = viewpoint1_z;
-	state->camera.x_angle = viewpoint1_x_angle;
-	state->camera.y_angle = viewpoint1_y_angle;
-	state->camera.z_angle = viewpoint1_z_angle;
-	state->camera.outside = bOutsideView;
-	state->camera.target_x = target_x;
-	state->camera.target_y = target_y;
-	state->camera.target_z = target_z;
+	CarView &player = state->cars[PLAYER_CAR], &opponent = state->cars[OPPONENT_CAR];
+	player.x = player1_x;
+	player.y = player1_y;
+	player.z = player1_z;
+	player.x_angle = AngleRadians( player1_x_angle );
+	player.y_angle = AngleRadians( player1_y_angle );
+	player.z_angle = AngleRadians( player1_z_angle );
+	opponent.x = opponent_x;
+	opponent.y = opponent_y;
+	opponent.z = opponent_z;
+	opponent.x_angle = opponent_x_angle;
+	opponent.y_angle = opponent_y_angle;
+	opponent.z_angle = opponent_z_angle;
+	CameraView &camera = state->views[0].camera;
+	camera.x = viewpoint1_x;
+	camera.y = viewpoint1_y;
+	camera.z = viewpoint1_z;
+	camera.x_angle = viewpoint1_x_angle;
+	camera.y_angle = viewpoint1_y_angle;
+	camera.z_angle = viewpoint1_z_angle;
+	camera.outside = bOutsideView;
+	camera.target_x = target_x;
+	camera.target_y = target_y;
+	camera.target_z = target_z;
 	state->race.speed = static_cast<float>(DEFAULT_FRAME_GAP) / frameGap;
 }
