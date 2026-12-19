@@ -41,6 +41,9 @@ struct CarView
 	long id;							// a computer driver's name and car: 0 to 10 (opponentNames[]), or NO_OPPONENT
 	long piece;							// track piece the car is on
 	long lap;							// lapNumber[]
+	// lap times, on race.clock (worked out from when lap changes, for the dashboard)
+	float lap_started;					// when the current lap began (lap 1 and up)
+	float last_lap;						// how long the last whole lap took; 0 before there's one
 	// for the hi-res audio
 	long forward_speed;					// player_z_speed, opponents_z_speed
 	bool accelerating;					// its engine is pushing it on: the accelerator is down (the player's), or
@@ -125,6 +128,7 @@ struct RaceView
 	long start_piece;					// the start line is at the end of this piece (StartLinePiece)
 	float speed;						// how fast the game runs: 1 is normal (F9 and F10)
 	double start_time, end_time;		// DXUTGetTime() at the start and end of the race
+	float clock;						// seconds of racing so far, not counting pauses (lap times)
 };
 
 struct GameState
