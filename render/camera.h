@@ -35,20 +35,21 @@ struct Pose
 };
 
 Pose CameraPose( const CameraView &c );
-Pose PlayerPose( const CarView &c );
-Pose OpponentPose( const OpponentView &o );
+Pose CarPose( const CarView &c );
 
 // amount: 0 at from, 1 at to, the short way round for angles
 Pose Between( const Pose &from, const Pose &to, float amount );
 
-// What to draw a picture from: the game as it is now, or part way between its last two steps
+// What to draw a view's picture from: the game as it is now, or part way between its last two steps
 struct ScenePoses
 {
 	bool racing;				// GAME_IN_PROGRESS or GAME_OVER
-	Pose camera, player, opponent;
+	Pose camera;
+	int car_count;
+	Pose cars[MAX_CARS];		// as in state.cars[]
 	glm::mat4 view;				// the camera's view matrix
 };
-ScenePoses PosesFor( const GameState &state, double fraction );
+ScenePoses PosesFor( const GameState &state, double fraction, int view = 0 );
 
 // Placed like SetCarWorldTransform: turn Z, X, Y, then move; lift raises it (the cars' boxes sit on their wheels)
 glm::mat4 CarMatrix( const glm::mat4 &view, const Pose &car, float lift );

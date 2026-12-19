@@ -10,7 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include "render/camera.h"
 
-float Radians( long angle ) { return (static_cast<float>(angle) * 2 * kPi) / FULL_TURN; }
+float Radians( long angle ) { return AngleRadians( angle ); }
 
 // Poses are made from the game's values exactly as the drawing code always has, so a pose taken
 // straight from the game draws the same as before.
@@ -22,17 +22,10 @@ Pose CameraPose( const CameraView &c )
 	return p;
 }
 
-Pose PlayerPose( const CarView &c )
+Pose CarPose( const CarView &c )
 {
 	Pose p = { static_cast<float>(c.x >> LOG_PRECISION_BITS), static_cast<float>(-c.y >> LOG_PRECISION_BITS),
-			   static_cast<float>(c.z >> LOG_PRECISION_BITS), Radians( c.x_angle ), Radians( c.y_angle ), Radians( c.z_angle ) };
-	return p;
-}
-
-Pose OpponentPose( const OpponentView &o )
-{
-	Pose p = { static_cast<float>(o.x >> LOG_PRECISION_BITS), static_cast<float>(-o.y >> LOG_PRECISION_BITS),
-			   static_cast<float>(o.z >> LOG_PRECISION_BITS), o.x_angle, o.y_angle, o.z_angle };
+			   static_cast<float>(c.z >> LOG_PRECISION_BITS), c.x_angle, c.y_angle, c.z_angle };
 	return p;
 }
 
@@ -83,36 +76,44 @@ static glm::mat4 ViewMatrix( const Pose &camera )
 	return glm::translate( m, glm::vec3( -camera.x, camera.y, -camera.z ) );
 }
 
-ScenePoses PosesFor( const GameState &state, double fraction )
+ScenePoses PosesFor( const GameState &state, double fraction, int view )
 {
 	ScenePoses s;
 	s.racing = (state.race.mode == 2 || state.race.mode == 3);	// GAME_IN_PROGRESS, GAME_OVER
 
 	// Where the camera and the cars are: the game as it is now, or part way between its last
 	// two steps (the latest is the game as it is now: the cars only move at a step)
-	s.camera = CameraPose( state.camera );
-	s.player = PlayerPose( state.player.car );
-	s.opponent = OpponentPose( state.opponent );
+	const ViewOf &v = state.views[view];
+	s.camera = CameraPose( v.camera );
+	s.car_count = state.car_count;
+	for (int c = 0; c < state.car_count; c++)
+		s.cars[c] = CarPose( state.cars[c] );
 	const GameSteps &steps = RecentGameSteps();
 	const bool lookAt = !s.racing;			// the track menu and preview
-	bool between = steps.known && fraction < 1.0 && GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode );
+	bool between = steps.known && fraction < 1.0 && GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode ) &&
+				   steps.latest.car_count == state.car_count && steps.previous.car_count == state.car_count &&
+				   view < steps.latest.view_count && view < steps.previous.view_count;
 	if (between)
 	{
 		float amount = static_cast<float>(fraction < 0.0 ? 0.0 : fraction);
-		float carAmount = steps.player_cut ? 1.0f : amount;
-		float opponentAmount = steps.opponent_cut ? 1.0f : amount;
+		const CameraView &from = steps.previous.views[view].camera, &to = steps.latest.views[view].camera;
 		if (lookAt)
-			s.view = LookAtMatrix( steps.previous.camera, steps.latest.camera, 1.0f - opponentAmount );	// the preview's camera follows the opponent
+		{
+			// the preview's camera follows the car being raced
+			int rival = state.drivers[v.driver].rival;
+			float followed = rival < 0 || steps.cut[rival] ? 1.0f : amount;
+			s.view = LookAtMatrix( from, to, 1.0f - followed );
+		}
 		else
-			s.camera = Between( CameraPose( steps.previous.camera ), CameraPose( steps.latest.camera ), carAmount );
-		s.player = Between( PlayerPose( steps.previous.player.car ), PlayerPose( steps.latest.player.car ), carAmount );
-		s.opponent = Between( OpponentPose( steps.previous.opponent ), OpponentPose( steps.latest.opponent ), opponentAmount );
+			s.camera = Between( CameraPose( from ), CameraPose( to ), steps.cut[v.car] ? 1.0f : amount );
+		for (int c = 0; c < state.car_count; c++)
+			s.cars[c] = Between( CarPose( steps.previous.cars[c] ), CarPose( steps.latest.cars[c] ), steps.cut[c] ? 1.0f : amount );
 	}
 
 	if (!lookAt)
 		s.view = ViewMatrix( s.camera );
 	else if (!between)
-		s.view = LookAtMatrix( state.camera, state.camera, 0.0f );
+		s.view = LookAtMatrix( v.camera, v.camera, 0.0f );
 	return s;
 }
 

@@ -29,6 +29,7 @@ extern long player_current_piece, player_current_segment;
 extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
+extern long player_z_speed;			// Car_Behaviour.cpp
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
 bool PlayerOnChains( void );
 int PlayerEdgeSide( void );
@@ -41,39 +42,62 @@ const GameState &CurrentGameState( void )
 {
 	static GameState state;
 
-	FillMainState( &state );
+	// Today's game: two cars, one driver and one view, the whole window
+	state.car_count = 2;
+	state.driver_count = 1;
+	state.view_count = 1;
+	FillMainState( &state );		// the cars' positions and angles, and views[0].camera
 
-	state.player.speed = CalculateDisplaySpeed();
-	state.player.damage = new_damage;
-	state.player.holes = nholes;
-	state.player.boost_left = boostReserve;
-	state.player.boost_full = bSuperLeague ? SuperBoost : StandardBoost;		// as StuntCarRacer.cpp sets it at the start
-	state.player.boost_on = boost_activated;
-	state.player.on_chains = PlayerOnChains();
-	state.player.steering = PlayerSteering();
-	state.player.left_wheel_angle = leftwheel_angle;
-	state.player.right_wheel_angle = rightwheel_angle;
-	state.player.front_left_below_road = front_left_amount_below_road;
-	state.player.front_right_below_road = front_right_amount_below_road;
-	state.player.piece = player_current_piece;
-	state.player.segment = player_current_segment;
-	state.player.lap = lapNumber[PLAYER];
+	CarView &player = state.cars[PLAYER_CAR];
+	player.role = CAR_PLAYER;
+	player.id = NO_OPPONENT;
+	player.piece = player_current_piece;
+	player.lap = lapNumber[PLAYER];
+	player.forward_speed = player_z_speed;
+	player.on_chains = PlayerOnChains();
+
+	DriverView &driver = state.drivers[0];
+	driver.car = PLAYER_CAR;
+	driver.rival = OPPONENT_CAR;
+	driver.speed = CalculateDisplaySpeed();
+	driver.damage = new_damage;
+	driver.holes = nholes;
+	driver.boost_left = boostReserve;
+	driver.boost_full = bSuperLeague ? SuperBoost : StandardBoost;		// as StuntCarRacer.cpp sets it at the start
+	driver.boost_on = boost_activated;
+	driver.steering = PlayerSteering();
+	driver.left_wheel_angle = leftwheel_angle;
+	driver.right_wheel_angle = rightwheel_angle;
+	driver.front_left_below_road = front_left_amount_below_road;
+	driver.front_right_below_road = front_right_amount_below_road;
+	driver.segment = player_current_segment;
+	driver.rival_distance = CalculateOpponentsDistance();
+	driver.rival_behind = opponent_behind_player;
 	long onRoad, accelerate;
-	PlayerSoundValues( &state.player.revs, &state.player.slide, &onRoad, &accelerate );
-	state.player.on_road = onRoad != 0;
-	state.player.accelerating = accelerate != 0;
-	state.player.edge_side = PlayerEdgeSide();
-	state.player.sparks = SparksShown( &state.player.spark_ferocity );
-	PlayerWheelDepths( state.player.car.y, state.player.wheel_depth, &state.player.wheels_broken );
+	PlayerSoundValues( &driver.revs, &driver.slide, &onRoad, &accelerate );
+	driver.on_road = onRoad != 0;
+	player.accelerating = accelerate != 0;
+	driver.edge_side = PlayerEdgeSide();
+	driver.sparks = SparksShown( &driver.spark_ferocity );
+	PlayerWheelDepths( player.y, driver.wheel_depth, &driver.wheels_broken );
 
-	state.opponent.id = opponentsID;
-	state.opponent.piece = opponents_current_piece;
-	state.opponent.distance = CalculateOpponentsDistance();
-	state.opponent.behind = opponent_behind_player;
+	CarView &opponent = state.cars[OPPONENT_CAR];
+	opponent.role = CAR_OPPONENT;
+	opponent.id = opponentsID;
+	opponent.piece = opponents_current_piece;
+	opponent.lap = lapNumber[OPPONENT];
 	long acceleration;
-	OpponentSoundValues( &state.opponent.speed, &acceleration );
-	state.opponent.accelerating = acceleration > 0;
-	state.opponent.on_chains = bCrane && !drop_start_done;
+	OpponentSoundValues( &opponent.forward_speed, &acceleration );
+	opponent.accelerating = acceleration > 0;
+	opponent.on_chains = bCrane && !drop_start_done;
+
+	ViewOf &view = state.views[0];
+	view.kind = VIEW_GAME;
+	view.car = PLAYER_CAR;
+	view.driver = 0;
+	ScreenPart whole = { 0.0f, 0.0f, 1.0f, 1.0f };
+	view.part = whole;
+	view.look_yaw = view.look_pitch = 0.0f;
 
 	state.race.mode = static_cast<int>(GameMode);
 	state.race.track = TrackID;
@@ -104,11 +128,6 @@ static double AngleChange( double from, double to )
 	return remainder( to - from, 2.0 * D3DX_PI );
 }
 
-static double Radians( long angle )
-{
-	return angle * (2.0 * D3DX_PI) / MAX_ANGLE;
-}
-
 static bool IsCut( double dx, double dy, double dz, double dxa, double dya, double dza )
 {
 	return (dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) ||
@@ -116,15 +135,6 @@ static bool IsCut( double dx, double dy, double dz, double dxa, double dya, doub
 }
 
 static bool CarCut( const CarView &from, const CarView &to )
-{
-	const double units = 1 << LOG_PRECISION;
-	return IsCut( (to.x - from.x) / units, (to.y - from.y) / units, (to.z - from.z) / units,
-				  AngleChange( Radians( from.x_angle ), Radians( to.x_angle ) ),
-				  AngleChange( Radians( from.y_angle ), Radians( to.y_angle ) ),
-				  AngleChange( Radians( from.z_angle ), Radians( to.z_angle ) ) );
-}
-
-static bool OpponentCut( const OpponentView &from, const OpponentView &to )
 {
 	const double units = 1 << LOG_PRECISION;
 	return IsCut( (to.x - from.x) / units, (to.y - from.y) / units, (to.z - from.z) / units,
@@ -155,8 +165,10 @@ void RecordGameStep( bool moved, bool cut )
 		if (stepsStored < 2)
 			++stepsStored;
 		steps.known = (stepsStored == 2);
-		steps.player_cut = cutNext || CarCut( steps.previous.player.car, steps.latest.player.car );
-		steps.opponent_cut = OpponentCut( steps.previous.opponent, steps.latest.opponent );
+		for (int c = 0; c < MAX_CARS; c++)
+			steps.cut[c] = c >= steps.latest.car_count || c >= steps.previous.car_count ||
+						   CarCut( steps.previous.cars[c], steps.latest.cars[c] );
+		steps.cut[PLAYER_CAR] = steps.cut[PLAYER_CAR] || cutNext;	// put back on the track
 		cutNext = false;
 	}
 

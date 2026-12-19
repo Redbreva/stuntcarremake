@@ -444,6 +444,11 @@ struct GpuRenderer : public IRenderer
 	struct RoadTriangle { glm::vec3 a, b, c; float minX, maxX, minZ, maxZ; };
 	std::vector<RoadTriangle> roadSurface;
 	float highestRoad = 0.0f;				// above the ground (UpdateTrack)
+	// The view being drawn (only one: MaxViews), and the car and the driver it shows
+	int shownView = 0;
+	const ViewOf &Shown( const GameState &s ) const { return s.views[shownView]; }
+	const CarView &ShownCar( const GameState &s ) const { return s.cars[s.views[shownView].car]; }
+	const DriverView &ShownDriver( const GameState &s ) const { return s.drivers[s.views[shownView].driver]; }
 	Uint64 particleTime;							// when they were last moved (SDL_GetTicksNS), 0 if not yet
 	int width, height;
 	bool reloadModels;						// F8: load Models/*.glb again before the next picture
@@ -765,7 +770,7 @@ struct GpuRenderer : public IRenderer
 		*dust = 0;
 		Uint64 now = SDL_GetTicksNS();
 		const GameSteps &steps = RecentGameSteps();
-		if (!racing || modelViewer || (steps.known && steps.player_cut))
+		if (!racing || modelViewer || (steps.known && steps.cut[Shown( state ).car]))
 		{
 			particles.Clear();
 			particleTime = now;
@@ -778,8 +783,9 @@ struct GpuRenderer : public IRenderer
 			seconds = 0.0f;
 		seconds *= state.race.speed > 0.0f ? state.race.speed : 1.0f;
 		// The edge, from the step the game decided it in: it's cleared after each step
-		int side = steps.known ? steps.latest.player.edge_side : state.player.edge_side;
-		particles.Update( seconds, state.player.sparks, state.player.spark_ferocity, side, playerModel, carModel.wheelCentre, CAR_GROUND );
+		const DriverView &driver = ShownDriver( state );
+		int side = steps.known ? steps.latest.drivers[Shown( state ).driver].edge_side : driver.edge_side;
+		particles.Update( seconds, driver.sparks, driver.spark_ferocity, side, playerModel, carModel.wheelCentre, CAR_GROUND );
 		Uint32 count = shadows;
 		if (!particles.Empty())
 			count += particles.Build( particleVertices + shadows, view, dust );
@@ -1419,17 +1425,18 @@ struct GpuRenderer : public IRenderer
 	glm::vec3 Suspension( const GameState &state, double fraction, glm::mat4 &car, float rise[4] )
 	{
 		const GameSteps &steps = RecentGameSteps();
-		bool between = steps.known && !steps.player_cut && fraction < 1.0 &&
+		const ViewOf &shown = Shown( state );
+		bool between = steps.known && !steps.cut[shown.car] && fraction < 1.0 &&
 					   GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode );
 		float amount = static_cast<float>( fraction < 0.0 ? 0.0 : fraction );
 		float physics[3];
 		for (int k = 0; k < 3; k++)
 		{
-			float d = static_cast<float>( state.player.wheel_depth[k] );
+			float d = static_cast<float>( state.drivers[shown.driver].wheel_depth[k] );
 			if (between)
 			{
-				float from = static_cast<float>( steps.previous.player.wheel_depth[k] );
-				d = from + (static_cast<float>( steps.latest.player.wheel_depth[k] ) - from) * amount;
+				float from = static_cast<float>( steps.previous.drivers[shown.driver].wheel_depth[k] );
+				d = from + (static_cast<float>( steps.latest.drivers[shown.driver].wheel_depth[k] ) - from) * amount;
 			}
 			physics[k] = d / WHEEL_DEPTH_UNITS - REST_DEPTH;
 		}
@@ -1449,7 +1456,7 @@ struct GpuRenderer : public IRenderer
 			rise[w] = std::max( -WHEEL_DROOP, r );
 			highest = std::max( highest, rise[w] );
 		}
-		float travel = SUSPENSION_TRAVEL + (state.player.wheels_broken ? WRECK_DROP : 0.0f);
+		float travel = SUSPENSION_TRAVEL + (state.drivers[shown.driver].wheels_broken ? WRECK_DROP : 0.0f);
 		float lift = std::max( 0.0f, highest - travel );
 		for (int w = 0; w < 4; w++)
 			rise[w] = std::max( -WHEEL_DROOP, rise[w] - lift );
@@ -1900,7 +1907,7 @@ struct GpuRenderer : public IRenderer
 	// scale and bar across the rest; a boost light
 	void BuildDisplay( const GameState &state )
 	{
-		const PlayerView &p = state.player;
+		const DriverView &p = ShownDriver( state );
 		textLayer = ON_DISPLAY;
 		SetFontSize( dialFont, 58 );
 		SetFontSize( dialSmallFont, 26 );
@@ -1910,15 +1917,15 @@ struct GpuRenderer : public IRenderer
 		AddRectangle( 340, 18, 1008, 238, -1, 0, -1, 0, 0x0b1a1e );
 
 		char lap[24] = "-";
-		if (p.lap > 0)
-			snprintf( lap, sizeof(lap), "%ld", p.lap );
+		if (ShownCar( state ).lap > 0)
+			snprintf( lap, sizeof(lap), "%ld", ShownCar( state ).lap );
 		AddText( dialSmallFont, 34, 26, DIM, "LAP" );
 		AddText( dialSmallFont, 176, 26, DIM, "BOOST" );
 		AddText( dialFont, 34, 52, AMBER, "%s", lap );
 		AddText( dialFont, 176, 52, AMBER, "%02ld", p.boost_left );
 		AddText( dialSmallFont, 34, 142, DIM, "GAP" );
 		SetFontSize( dialMidFont, 44 );
-		AddTextCentred( dialMidFont, 167.0f, 174, AMBER, "%+05ld", state.opponent.distance );
+		AddTextCentred( dialMidFont, 167.0f, 174, AMBER, "%+05ld", ShownDriver( state ).rival_distance );
 
 		// The speed scale, 0 to 240 as the classic bar, numbered as the classic dashboard
 		const float x0 = 380.0f, x1 = 980.0f;
@@ -2046,7 +2053,7 @@ struct GpuRenderer : public IRenderer
 	// picture (the steering wheel eases towards the steering). height: the car's tyres above the ground
 	int CockpitParts( const GameState &state, const glm::mat4 &eye, float height, Caster *parts )
 	{
-		const PlayerView &p = state.player;
+		const DriverView &p = ShownDriver( state );
 		int count = 0;
 		Caster body = { &cockpitBody, eye, true };
 		parts[count++] = body;
@@ -2123,7 +2130,7 @@ struct GpuRenderer : public IRenderer
 	void DrawCockpit( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const glm::mat4 &eye,
 					  const GameState &state, const Caster *parts, int count, const glm::mat4 &sunCockpit )
 	{
-		const PlayerView &p = state.player;
+		const DriverView &p = ShownDriver( state );
 		ModelParams params;
 		float damage = static_cast<float>(p.damage) / COCKPIT_DAMAGE_FULL;
 		params.state = glm::vec4( damage > 1.0f ? 1.0f : damage, static_cast<float>(p.holes), p.boost_on ? 1.0f : 0.0f,
@@ -2182,23 +2189,26 @@ struct GpuRenderer : public IRenderer
 				double now = DXUTGetTime();
 
 				// The opponent's name for four seconds at the start
-				if ((now - state.race.start_time) < 4.0 && state.opponent.id != NO_OPPONENT_ID)
+				const DriverView &driver = ShownDriver( state );
+				long opponentId = driver.rival >= 0 ? state.cars[driver.rival].id : NO_OPPONENT_ID;
+				if ((now - state.race.start_time) < 4.0 && opponentId != NO_OPPONENT_ID)
 				{
-					Narrow( opponentNames[state.opponent.id], name, sizeof(name) );
+					Narrow( opponentNames[opponentId], name, sizeof(name) );
 					AddText( smallFont, centre, static_cast<float>(static_cast<int>(H - 15 * 20 * textScale)), YELLOW, "Opponent: %s", name );
 				}
 
 				// The dashboard: lap, boost, and how far the opponent is ahead or behind. In the
 				// cockpit it's on the display (BuildDisplay); outside, it's here, as the classic has it.
 				float scaleY = H / BASE_HEIGHT;
-				if (state.camera.outside)
+				if (Shown( state ).camera.outside)
 				{
 				char lap[24] = "  ";
-				if (state.player.lap > 0)
-					snprintf( lap, sizeof(lap), "%ld", state.player.lap );
-				long distance = state.opponent.distance;
+				long laps = ShownCar( state ).lap;
+				if (laps > 0)
+					snprintf( lap, sizeof(lap), "%ld", laps );
+				long distance = driver.rival_distance;
 				AddText( smallFont, static_cast<float>(static_cast<int>((75 + (wide ? 80 : 0)) * textScale)),
-						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 52.0f) * scaleY)), BLACK, "L%s        B%02ld", lap, state.player.boost_left );
+						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 52.0f) * scaleY)), BLACK, "L%s        B%02ld", lap, driver.boost_left );
 				AddText( smallFont, static_cast<float>(static_cast<int>(((distance >= 0 ? 69 : 76) + (wide ? 80 : 0)) * textScale)),
 						 static_cast<float>(static_cast<int>((BASE_HEIGHT - 29.0f) * scaleY)), BLACK, "         %+05ld", distance );
 				}
@@ -2274,7 +2284,14 @@ struct GpuRenderer : public IRenderer
 		UpdateTrack( state );
 		UpdateCar( state.race.super_league );
 		UpdateCockpit( state.race.super_league );
-		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !state.camera.outside && !modelViewer;
+		// One view, the whole window (MaxViews): the car it follows, and the car that car's driver races
+		shownView = 0;
+		const ViewOf &shown = Shown( state );
+		int rivalCar = ShownDriver( state ).rival;
+		const bool hasRival = rivalCar >= 0;
+		if (!hasRival)
+			rivalCar = shown.car;
+		bool inCockpit = (state.race.mode == 2 || state.race.mode == 3) && !shown.camera.outside && !modelViewer;
 		bool world = state.race.track >= 0 && !modelViewer;		// the track and the countryside
 
 		SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer( device );
@@ -2318,19 +2335,19 @@ struct GpuRenderer : public IRenderer
 			float seconds = static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f;
 			glm::vec3 spot( TRACK_CENTRE.x, 0.0f, TRACK_CENTRE.z );
 			poses.racing = true;
-			poses.player.x = spot.x;
-			poses.player.y = 1.0f - CAR_GROUND - PLAYER_LIFT;		// wheels on the ground
-			poses.player.z = spot.z;
-			poses.player.x_angle = poses.player.z_angle = 0.0f;
-			poses.player.y_angle = seconds * VIEWER_TURN;
+			poses.cars[shown.car].x = spot.x;
+			poses.cars[shown.car].y = 1.0f - CAR_GROUND - PLAYER_LIFT;		// wheels on the ground
+			poses.cars[shown.car].z = spot.z;
+			poses.cars[shown.car].x_angle = poses.cars[shown.car].z_angle = 0.0f;
+			poses.cars[shown.car].y_angle = seconds * VIEWER_TURN;
 			poses.view = glm::lookAt( spot + glm::vec3( 0.0f, 150.0f, -520.0f ), spot + glm::vec3( 0.0f, 25.0f, 0.0f ), glm::vec3( 0.0f, 1.0f, 0.0f ) );
 		}
 		float playerRise[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		glm::mat4 playerModel = CarMatrix( glm::mat4( 1.0f ), poses.player, PLAYER_LIFT );
+		glm::mat4 playerModel = CarMatrix( glm::mat4( 1.0f ), poses.cars[shown.car], PLAYER_LIFT );
 		if (poses.racing && !modelViewer)
 		{
 			glm::vec3 lift = Suspension( state, fraction, playerModel, playerRise );
-			if (state.camera.outside)		// the camera follows the car up, and stays above the road
+			if (shown.camera.outside)		// the camera follows the car up, and stays above the road
 				poses.view = CameraAboveRoad( glm::translate( poses.view, -lift ), playerModel );
 		}
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, GPU_FAR_Z );
@@ -2347,9 +2364,9 @@ struct GpuRenderer : public IRenderer
 			Caster c = { &track, identity, false };
 			casters[casterCount++] = c;
 		}
-		bool showOpponent = (poses.racing || state.race.mode == 1) && !modelViewer;		// TRACK_PREVIEW shows the opponent
+		bool showOpponent = hasRival && (poses.racing || state.race.mode == 1) && !modelViewer;		// TRACK_PREVIEW shows the opponent
 		// the detailed car's wheels stand on CAR_GROUND, the classic's at -VCAR_HEIGHT/4: the same
-		glm::mat4 opponentModel = CarMatrix( identity, poses.opponent, OPPONENT_LIFT );
+		glm::mat4 opponentModel = CarMatrix( identity, poses.cars[rivalCar], OPPONENT_LIFT );
 		Roll( opponentSpin, opponentModel );
 		Roll( playerSpin, playerModel );
 		if (showOpponent)
@@ -2357,8 +2374,8 @@ struct GpuRenderer : public IRenderer
 		if (poses.racing)
 			AddCarCasters( casters, casterCount, playerModel, playerSpin.distance, playerRise );
 		const bool craneWorking = poses.racing && !modelViewer;
-		UpdateChains( opponentChains, craneWorking && showOpponent, state.opponent.on_chains );
-		UpdateChains( playerChains, craneWorking, state.player.on_chains );
+		UpdateChains( opponentChains, craneWorking && showOpponent, state.cars[rivalCar].on_chains );
+		UpdateChains( playerChains, craneWorking, state.cars[shown.car].on_chains );
 		const int opponentsChains = casterCount;
 		AddChains( casters, casterCount, opponentChains, opponentModel, CHAIN_FRONT );
 		AddChains( casters, casterCount, opponentChains, opponentModel, CHAIN_REAR );
@@ -2384,7 +2401,7 @@ struct GpuRenderer : public IRenderer
 		glm::mat4 sunCockpit = SunMatrix( camera, SHADOW_COCKPIT_HALF, SHADOW_COCKPIT_DEPTH, SHADOW_COCKPIT_SIZE );
 		if (inCockpit)
 		{
-			cockpitCount = CockpitParts( state, eye, poses.player.y + PLAYER_LIFT + CAR_GROUND - 1.0f, cockpitParts );	// the ground is at 1
+			cockpitCount = CockpitParts( state, eye, poses.cars[shown.car].y + PLAYER_LIFT + CAR_GROUND - 1.0f, cockpitParts );	// the ground is at 1
 			DrawShadowMap( cmd, shadowCockpitMap, sunCockpit, cockpitParts, cockpitCount, false );
 		}
 
@@ -2467,12 +2484,12 @@ struct GpuRenderer : public IRenderer
 			DrawCar( cmd, pass, viewProjection, opponentModel, opponentSpin.distance, params );
 		for (int i = opponentsChains; i < playersChains; i++)
 			DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
-		if (poses.racing && (state.camera.outside || modelViewer))
+		if (poses.racing && (shown.camera.outside || modelViewer))
 		{
 			DrawCar( cmd, pass, viewProjection, playerModel, playerSpin.distance, params, playerRise );
 			for (int i = playersChains; i < casterCount; i++)
 				DrawModel( cmd, pass, chain, viewProjection, casters[i].model, NULL );
-			if (state.player.boost_on && !modelViewer)
+			if (ShownDriver( state ).boost_on && !modelViewer)
 			{
 				ModelParams boost = params;
 				boost.state.z = 1.0f;
