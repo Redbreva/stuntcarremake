@@ -283,8 +283,9 @@ def build_cockpit_body(mats):
     # up its dial. Right of the display, inside: the game's speed (F9 and F10), "speed_needle",
     # straight up at the green mark for the normal one; the marks are for a quarter, half, double
     # and four times it. Left, inside: the engine's revs, "revs_needle", from bottom left round to
-    # the red marks. Right, outside: the car's height, "height_needle", once round from the amber
-    # mark at the top for about 20 m. The fourth dial is for show.
+    # the red marks. Right, outside: the car's height, "height_needle", from the amber mark at half
+    # past seven (the ground) to half past three (the track's highest road), then into the red for jumps.
+    # The fourth dial is for show.
     speed_needle = None
     needles = {(1, 0): "speed_needle", (-1, 0): "revs_needle", (1, 1): "height_needle"}
     face = Matrix((-p_u, -p_v, panel_n)).transposed().to_4x4()  # from a dial's face: y up, z to the driver
@@ -338,9 +339,19 @@ def build_cockpit_body(mats):
                         on_dial(f"RevsMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_red" if m >= 8 else "glow_marks", angle)
                     label("RevsLabel", REVS_LABEL)
                 else:
-                    on_dial("HeightMark_0", 0.0, 0.0158, 0.0014, 0.0026, "glow_amber")
-                    for m in range(1, 10):	# every 2 m or so
-                        on_dial(f"HeightMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", m * 36)
+                    # from the ground at half past seven (amber) to the track's highest road at half
+                    # past three (big), then a red arc on to half past four for jumps from the top
+                    for m in range(9):
+                        angle = -135 + m * 30
+                        if m == 0:
+                            on_dial("HeightMark_0", 0.0, 0.0158, 0.0014, 0.0026, "glow_amber", angle)
+                        elif m == 8:
+                            on_dial("HeightMark_8", 0.0, 0.0158, 0.0014, 0.0026, "glow_marks", angle)
+                        else:
+                            on_dial(f"HeightMark_{m}", 0.0, 0.0164, 0.0006, 0.0018, "glow_marks", angle)
+                    for i in range(6):
+                        on_dial(f"HeightRed_{i}", 0.0, 0.0174, 0.00085, 0.0008, "glow_red", 107.5 + i * 5)
+                    on_dial("HeightRedEnd", 0.0, 0.0164, 0.0006, 0.0018, "glow_red", 135)
                     label("HeightLabel", HEIGHT_LABEL)
 
                 needle = create_rounded_box(name, (0.0, 0.0058, 0.0), (0.0011, 0.0088, 0.0006), 0.0004, mats["glow_needle"], segments=1)
