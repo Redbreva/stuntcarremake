@@ -215,25 +215,34 @@ void ReplayValue( ReplayHash *hash, const char *name, long long value )
 }
 
 // The state at the end of a tick
+// The player's angles back in the game's units, for the dump: AngleRadians turned round, exactly
+static long GameAngle( float radians )
+{
+	return lround( static_cast<double>(radians) * 65536.0 / (2.0 * static_cast<double>(3.14159265358979f)) );
+}
+
 // The GameState view, written after the checksummed variables so it can be checked against them
+// (in the same words as before the lists of cars, drivers and views)
 static void DumpGameState( FILE *out )
 {
 	const GameState &s = CurrentGameState();
-
+	const CarView &player = s.cars[PLAYER_CAR], &opponent = s.cars[OPPONENT_CAR];
+	const DriverView &driver = s.drivers[0];
+	const CameraView &camera = s.views[0].camera;
 	fprintf( out, " gs.player.x=%ld gs.player.y=%ld gs.player.z=%ld gs.player.x_angle=%ld gs.player.y_angle=%ld gs.player.z_angle=%ld",
-			 s.player.car.x, s.player.car.y, s.player.car.z, s.player.car.x_angle, s.player.car.y_angle, s.player.car.z_angle );
+			 player.x, player.y, player.z, GameAngle( player.x_angle ), GameAngle( player.y_angle ), GameAngle( player.z_angle ) );
 	fprintf( out, " gs.player.speed=%ld gs.player.damage=%ld gs.player.holes=%ld gs.player.boost_left=%ld gs.player.boost_on=%ld",
-			 s.player.speed, s.player.damage, s.player.holes, s.player.boost_left, s.player.boost_on );
+			 driver.speed, driver.damage, driver.holes, driver.boost_left, driver.boost_on );
 	fprintf( out, " gs.player.left_wheel_angle=%ld gs.player.right_wheel_angle=%ld gs.player.front_left_below_road=%ld gs.player.front_right_below_road=%ld",
-			 s.player.left_wheel_angle, s.player.right_wheel_angle, s.player.front_left_below_road, s.player.front_right_below_road );
+			 driver.left_wheel_angle, driver.right_wheel_angle, driver.front_left_below_road, driver.front_right_below_road );
 	fprintf( out, " gs.player.piece=%ld gs.player.segment=%ld gs.player.lap=%ld",
-			 s.player.piece, s.player.segment, s.player.lap );
+			 player.piece, driver.segment, player.lap );
 	fprintf( out, " gs.opponent.x=%ld gs.opponent.y=%ld gs.opponent.z=%ld gs.opponent.x_angle=%a gs.opponent.y_angle=%a gs.opponent.z_angle=%a",
-			 s.opponent.x, s.opponent.y, s.opponent.z, s.opponent.x_angle, s.opponent.y_angle, s.opponent.z_angle );
+			 opponent.x, opponent.y, opponent.z, opponent.x_angle, opponent.y_angle, opponent.z_angle );
 	fprintf( out, " gs.opponent.id=%ld gs.opponent.piece=%ld gs.opponent.distance=%ld gs.opponent.behind=%d",
-			 s.opponent.id, s.opponent.piece, s.opponent.distance, s.opponent.behind ? 1 : 0 );
+			 opponent.id, opponent.piece, driver.rival_distance, driver.rival_behind ? 1 : 0 );
 	fprintf( out, " gs.camera.x=%ld gs.camera.y=%ld gs.camera.z=%ld gs.camera.x_angle=%ld gs.camera.y_angle=%ld gs.camera.z_angle=%ld gs.camera.outside=%d",
-			 s.camera.x, s.camera.y, s.camera.z, s.camera.x_angle, s.camera.y_angle, s.camera.z_angle, s.camera.outside ? 1 : 0 );
+			 camera.x, camera.y, camera.z, camera.x_angle, camera.y_angle, camera.z_angle, camera.outside ? 1 : 0 );
 	fprintf( out, " gs.race.mode=%d gs.race.track=%ld gs.race.super_league=%d gs.race.finished=%d gs.race.won=%d gs.race.paused=%d gs.race.track_draw_mode=%ld",
 			 s.race.mode, s.race.track, s.race.super_league ? 1 : 0, s.race.finished ? 1 : 0, s.race.won ? 1 : 0, s.race.paused ? 1 : 0, s.race.track_draw_mode );
 	long count = 0;

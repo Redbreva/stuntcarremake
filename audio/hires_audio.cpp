@@ -227,23 +227,44 @@ struct HiresAudio : public IAudio
 		}
 	}
 
-	// The opponent's engine, as heard from the player's car
+	// The other car's engine, as heard from the first view's car: the nearest computer driver's
+	// (today there's only the opponent; one voice for now)
 	static void UpdateOpponent( const GameState &state, SoundScene *s )
 	{
-		const OpponentView &o = state.opponent;
-		const CarView &p = state.player.car;
+		const ViewOf &listener = state.views[0];
+		const CarView &p = state.cars[listener.car];
+		const double metre = 100.0 * (1 << LOG_PRECISION);		// a drawing unit is about a centimetre
+		int heard = -1;
+		double nearest = 0.0;
+		for (int c = 0; c < state.car_count; c++)
+		{
+			const CarView &o = state.cars[c];
+			if (c == listener.car || o.role != CAR_OPPONENT)
+				continue;
+			double dx = (o.x - p.x) / metre, dy = (o.y - p.y) / metre, dz = (o.z - p.z) / metre;
+			double distance = sqrt( dx*dx + dy*dy + dz*dz );
+			if (heard < 0 || distance < nearest)
+			{
+				heard = c;
+				nearest = distance;
+			}
+		}
+		if (heard < 0)
+		{
+			s->opponentOn = false;
+			return;
+		}
+		const CarView &o = state.cars[heard];
 		s->opponentOn = s->engineOn && o.id != NO_OPPONENT;
-		float revs = static_cast<float>((labs( o.speed ) + 0x580) >> 3) / REVS_FULL;
+		float revs = static_cast<float>((labs( o.forward_speed ) + 0x580) >> 3) / REVS_FULL;
 		s->opponentRpm = (RPM_IDLE + (RPM_TOP - RPM_IDLE) * (revs > 1.0f ? 1.0f : revs)) * (OPPONENT_TUNE + OPPONENT_TUNE_STEP * o.id);
 		s->opponentThrottle = o.accelerating ? 1.0f : 0.12f;
-		const double metre = 100.0 * (1 << LOG_PRECISION);		// a drawing unit is about a centimetre
-		double dx = (o.x - p.x) / metre, dy = (o.y - p.y) / metre, dz = (o.z - p.z) / metre;
-		s->opponentDistance = static_cast<float>( sqrt( dx*dx + dy*dy + dz*dz ) );
+		s->opponentDistance = static_cast<float>( nearest );
 		// The side it is on in the picture (or would be, if it's behind), from the renderers' own
 		// view (their projection mirrors x, so the right is at -x). The metre added eases it through
 		// the middle when the cars are almost touching.
 		ScenePoses poses = PosesFor( state, 1.0 );
-		glm::vec3 seen( poses.view * glm::vec4( poses.opponent.x, poses.opponent.y, poses.opponent.z, 1.0f ) );
+		glm::vec3 seen( poses.view * glm::vec4( poses.cars[heard].x, poses.cars[heard].y, poses.cars[heard].z, 1.0f ) );
 		s->opponentSide = -seen.x / (glm::length( seen ) + 100.0f);
 	}
 
@@ -251,12 +272,13 @@ struct HiresAudio : public IAudio
 	void UpdateScene( void )
 	{
 		const GameState &state = CurrentGameState();
-		const PlayerView &p = state.player;
+		const DriverView &p = state.drivers[state.views[0].driver];
+		const CarView &car = state.cars[p.car];
 		SoundScene s;
 		s.engineOn = engineOn && !state.race.paused;
 		float revs = static_cast<float>(p.revs) / REVS_FULL;
 		s.rpm = RPM_IDLE + (RPM_TOP - RPM_IDLE) * (revs > 1.0f ? 1.0f : revs);
-		s.throttle = (p.accelerating || p.boost_on) ? 1.0f : 0.12f;
+		s.throttle = (car.accelerating || p.boost_on) ? 1.0f : 0.12f;
 		float slide = fabsf( static_cast<float>(p.slide) );
 		s.skid = p.on_road ? (slide - SLIDE_START) / (SLIDE_FULL - SLIDE_START) : 0.0f;
 		s.skid = s.skid < 0.0f ? 0.0f : (s.skid > 1.0f ? 1.0f : s.skid);
@@ -291,7 +313,7 @@ struct HiresAudio : public IAudio
 		case SOUND_HITCAR:   Fire( EFFECT_HIT_CAR, 1.0f ); break;
 		case SOUND_WRECK:		// sparks: scraping along the edge, or on the car's body when it is wrecked
 			scrapeFrames = ScrapeHoldTicks();
-			scrapeSide = static_cast<float>( CurrentGameState().player.edge_side );	// the track's edge, not the car's
+			scrapeSide = static_cast<float>( CurrentGameState().drivers[0].edge_side );	// the track's edge, not the car's
 			break;
 		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
 		default:

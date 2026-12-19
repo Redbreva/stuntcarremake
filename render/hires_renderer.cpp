@@ -88,7 +88,7 @@ struct HiResRenderer : public IRenderer
 		ScenePoses poses = PosesFor( state, fraction );
 		bool racing = poses.racing;
 		const glm::mat4 &view = poses.view;
-		const Pose &player = poses.player, &opponent = poses.opponent;
+		const ViewOf &shown = state.views[0];		// one view (MaxViews)
 
 		glMatrixMode( GL_PROJECTION );
 		glLoadMatrixf( glm::value_ptr( Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, FAR_Z ) ) );
@@ -98,13 +98,16 @@ struct HiResRenderer : public IRenderer
 		DrawGround();
 		DrawTrack( state );
 
-		if (racing || state.race.mode == 1)		// TRACK_PREVIEW shows the opponent
-			DrawCar( view, opponent, CAR_HEIGHT / 4, 0x2050e0 );
-		if (racing && state.camera.outside)
-			DrawCar( view, player, CAR_HEIGHT / 3, 0xe02020 );
+		// The other cars (TRACK_PREVIEW shows the opponent), and the view's own car from outside
+		for (int c = 0; c < poses.car_count; c++)
+		{
+			bool opponent = state.cars[c].role == CAR_OPPONENT;
+			if (c == shown.car ? racing && shown.camera.outside : racing || state.race.mode == 1)
+				DrawCar( view, poses.cars[c], opponent ? CAR_HEIGHT / 4 : CAR_HEIGHT / 3, opponent ? 0x2050e0 : 0xe02020 );
+		}
 
 		if (racing)
-			DrawDashboard( state );
+			DrawDashboard( state, state.drivers[shown.driver] );
 	}
 
 	// Nothing is below the ground, so it leaves the depth buffer alone: with the classic
@@ -173,7 +176,7 @@ struct HiResRenderer : public IRenderer
 		glLoadMatrixf( glm::value_ptr( view ) );
 	}
 
-	void DrawDashboard( const GameState &state )
+	void DrawDashboard( const GameState &state, const DriverView &driver )
 	{
 		glDisable( GL_DEPTH_TEST );
 		glMatrixMode( GL_PROJECTION );
@@ -188,20 +191,20 @@ struct HiResRenderer : public IRenderer
 
 		// speed (the classic bar is full at 240) and damage
 		float barWidth = width - 4 * u;
-		Rectangle( 2 * u, top + u, barWidth * fminf( state.player.speed / 240.0f, 1.0f ), u, 0x40e0ff );
-		Rectangle( 2 * u, top + 2.5f * u, barWidth * fminf( state.player.damage / 256.0f, 1.0f ), u * 0.6f, 0xff4040 );
-		for (long i = 0; i < state.player.holes; i++)
+		Rectangle( 2 * u, top + u, barWidth * fminf( driver.speed / 240.0f, 1.0f ), u, 0x40e0ff );
+		Rectangle( 2 * u, top + 2.5f * u, barWidth * fminf( driver.damage / 256.0f, 1.0f ), u * 0.6f, 0xff4040 );
+		for (long i = 0; i < driver.holes; i++)
 			Rectangle( 2 * u + i * 1.5f * u, top + 3.5f * u, u, u, 0xff4040 );
 
 		// lap and boost left, as squares; boost flashes when in use
-		for (long i = 0; i < state.player.lap; i++)
+		for (long i = 0; i < state.cars[driver.car].lap; i++)
 			Rectangle( width - 2 * u - (i + 1) * 1.5f * u, top + 3.5f * u, u, u, 0xffffff );
-		for (long i = 0; i < state.player.boost_left; i++)
-			Rectangle( width / 2.0f + i * 0.5f * u, top + 4.8f * u, 0.35f * u, 0.8f * u, state.player.boost_on ? 0xffa000 : 0xffff60 );
+		for (long i = 0; i < driver.boost_left; i++)
+			Rectangle( width / 2.0f + i * 0.5f * u, top + 4.8f * u, 0.35f * u, 0.8f * u, driver.boost_on ? 0xffa000 : 0xffff60 );
 
-		// opponent: right of centre when ahead, left when behind
-		float d = fmaxf( -1.0f, fminf( state.opponent.distance / 2000.0f, 1.0f ) ) * width / 4;
-		Rectangle( width / 2.0f + fminf( d, 0.0f ), top + 3.5f * u, fabsf( d ) + 2, u, state.opponent.behind ? 0x60ff60 : 0xffa0a0 );
+		// the rival: right of centre when ahead, left when behind
+		float d = fmaxf( -1.0f, fminf( driver.rival_distance / 2000.0f, 1.0f ) ) * width / 4;
+		Rectangle( width / 2.0f + fminf( d, 0.0f ), top + 3.5f * u, fabsf( d ) + 2, u, driver.rival_behind ? 0x60ff60 : 0xffa0a0 );
 
 		if (state.race.finished)
 			Rectangle( 0, height * 0.35f, static_cast<float>(width), height * 0.1f, state.race.mode == 3 ? 0x808080 : (state.race.won ? 0x30c030 : 0xc03030) );
