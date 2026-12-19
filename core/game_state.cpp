@@ -126,12 +126,15 @@ const GameState &CurrentGameState( void )
 	return state;
 }
 
-// Larger changes than these in one step are not driving: the same limits as render/smooth.cpp
+// Larger changes than these in one step are not driving: the same test as render/smooth.cpp, which
+// says why a step must also differ from the one before it
 #define CUT_DISTANCE	(732.0)				// drawing units
 #define CUT_ANGLE		(D3DX_PI / 3.0)
 
 static GameSteps steps;
-static long stepsStored = 0;				// 0 to 2
+static long stepsStored = 0;				// 0 to 3
+static CarView earlierCars[MAX_CARS];		// the cars a step before steps.previous, once stepsStored is 3
+static int earlierCarCount = 0;
 static bool cutNext = false;				// the next step doesn't follow from the one before
 
 static double AngleChange( double from, double to )
@@ -139,16 +142,28 @@ static double AngleChange( double from, double to )
 	return remainder( to - from, 2.0 * D3DX_PI );
 }
 
-static bool IsCut( double dx, double dy, double dz, double dxa, double dya, double dza )
+// d: the step, c: how much it differs from the step before, a: the change of each angle
+static bool IsCut( double dx, double dy, double dz, double cx, double cy, double cz,
+				   double dxa, double dya, double dza )
 {
-	return (dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) ||
+	return ((dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) &&
+			(cx*cx + cy*cy + cz*cz > CUT_DISTANCE*CUT_DISTANCE)) ||
 		   (fabs( dxa ) > CUT_ANGLE) || (fabs( dya ) > CUT_ANGLE) || (fabs( dza ) > CUT_ANGLE);
 }
 
-static bool CarCut( const CarView &from, const CarView &to )
+// before: where the car was a step before from, or NULL if that isn't known (then it was standing still)
+static bool CarCut( const CarView *before, const CarView &from, const CarView &to )
 {
 	const double units = 1 << LOG_PRECISION;
-	return IsCut( (to.x - from.x) / units, (to.y - from.y) / units, (to.z - from.z) / units,
+	double dx = (to.x - from.x) / units, dy = (to.y - from.y) / units, dz = (to.z - from.z) / units;
+	double cx = dx, cy = dy, cz = dz;
+	if (before)
+	{
+		cx -= (from.x - before->x) / units;
+		cy -= (from.y - before->y) / units;
+		cz -= (from.z - before->z) / units;
+	}
+	return IsCut( dx, dy, dz, cx, cy, cz,
 				  AngleChange( from.x_angle, to.x_angle ), AngleChange( from.y_angle, to.y_angle ),
 				  AngleChange( from.z_angle, to.z_angle ) );
 }
@@ -183,14 +198,20 @@ void RecordGameStep( bool moved, bool cut )
 
 	if (moved)
 	{
+		for (int c = 0; c < MAX_CARS; c++)
+			earlierCars[c] = steps.previous.cars[c];
+		earlierCarCount = steps.previous.car_count;
 		steps.previous = steps.latest;
 		steps.latest = CurrentGameState();
-		if (stepsStored < 2)
+		if (stepsStored < 3)
 			++stepsStored;
-		steps.known = (stepsStored == 2);
+		steps.known = (stepsStored >= 2);
 		for (int c = 0; c < MAX_CARS; c++)
+		{
+			bool before = (stepsStored == 3) && (c < earlierCarCount);
 			steps.cut[c] = c >= steps.latest.car_count || c >= steps.previous.car_count ||
-						   CarCut( steps.previous.cars[c], steps.latest.cars[c] );
+						   CarCut( before ? &earlierCars[c] : NULL, steps.previous.cars[c], steps.latest.cars[c] );
+		}
 		steps.cut[PLAYER_CAR] = steps.cut[PLAYER_CAR] || cutNext;	// put back on the track
 		cutNext = false;
 

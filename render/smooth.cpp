@@ -5,12 +5,16 @@
 
 #include <math.h>
 
-// Larger changes than these in one step are not driving, e.g. being put back on the track
-#define CUT_DISTANCE	(732.0)				// drawing units. 561 is about the fastest normal step
+// Larger changes than these in one step are not driving, e.g. being put back on the track.
+// Speed alone can't tell: a Super League car with boost goes over 800 drawing units a step, and an
+// opponent can drop back onto the track at 4000, while the car can be put back as little as 1020
+// away. But speed changes a little at a time, so a step is only cut if it is longer than
+// CUT_DISTANCE and also differs from the step before it by as much
+#define CUT_DISTANCE	(732.0)				// drawing units
 #define CUT_ANGLE		(D3DX_PI / 3.0)
 
-static SmoothScene previous, latest;
-static long stepsStored = 0;		// 0 to 2
+static SmoothScene earlier, previous, latest;
+static long stepsStored = 0;		// 0 to 3
 static bool cutCar = false, cutOpponent = false, cutCamera = false;
 
 
@@ -21,11 +25,22 @@ static double AngleChange( double from, double to )
 }
 
 
-static bool IsCut( const SmoothObject &from, const SmoothObject &to )
+// before: where the object was a step before from, or NULL if that isn't known
+static bool IsCut( const SmoothObject *before, const SmoothObject &from, const SmoothObject &to )
 {
 	double dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
 
-	return (dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) ||
+	// The change from the step before (from standing still, if it isn't known)
+	double cx = dx, cy = dy, cz = dz;
+	if (before)
+	{
+		cx -= from.x - before->x;
+		cy -= from.y - before->y;
+		cz -= from.z - before->z;
+	}
+
+	return ((dx*dx + dy*dy + dz*dz > CUT_DISTANCE*CUT_DISTANCE) &&
+			(cx*cx + cy*cy + cz*cz > CUT_DISTANCE*CUT_DISTANCE)) ||
 		   (fabs( AngleChange( from.x_angle, to.x_angle ) ) > CUT_ANGLE) ||
 		   (fabs( AngleChange( from.y_angle, to.y_angle ) ) > CUT_ANGLE) ||
 		   (fabs( AngleChange( from.z_angle, to.z_angle ) ) > CUT_ANGLE);
@@ -57,13 +72,15 @@ void SmoothReset( void )
 
 void SmoothStep( const SmoothScene *scene, bool cut )
 {
+	earlier = previous;
 	previous = latest;
 	latest = *scene;
-	if (stepsStored < 2)
+	if (stepsStored < 3)
 		++stepsStored;
 
-	cutCar = cut || IsCut( previous.player, latest.player );
-	cutOpponent = IsCut( previous.opponent, latest.opponent );
+	bool before = (stepsStored == 3);
+	cutCar = cut || IsCut( before ? &earlier.player : NULL, previous.player, latest.player );
+	cutOpponent = IsCut( before ? &earlier.opponent : NULL, previous.opponent, latest.opponent );
 	cutCamera = latest.lookAt ? cutOpponent : cutCar;	// the preview's camera follows the opponent
 }
 
