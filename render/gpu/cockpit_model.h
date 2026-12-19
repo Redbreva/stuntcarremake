@@ -51,6 +51,12 @@ void BuildDamageLights( std::vector<ModelVertex> &out );
 const int DAMAGE_LIGHTS = 15, HOLE_LIGHTS = 10;
 
 // The display's texture, in pixels, and where the instruments go on it
-const int INSTRUMENTS_WIDTH = 1024, INSTRUMENTS_HEIGHT = 256;
+const int INSTRUMENTS_WIDTH = 1024, INSTRUMENTS_HEIGHT = 512;	// the main display has the top half
+
+// The lap-time display, left of the rev counter in place of a fourth dial: its middle from that dial's
+// place (to the right), its glass's half width and height, where it is in the instruments texture
+// (pixels: left, top, right, bottom). The same as in Models/src/build_cockpit.py
+const float LAP_SHIFT = -1.6f, LAP_HALF_W = 2.8f, LAP_HALF_H = 1.725f;
+const float LAP_TEXTURE[4] = { 40.0f, 256.0f, 456.0f, 512.0f };
 
 #endif

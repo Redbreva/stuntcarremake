@@ -556,15 +556,15 @@ bool LoadCockpitModel( const char *path, CockpitModel &cockpit, bool superLeague
 		const ModelVertex &v = loaded.body[i];
 		if (v.pattern == PATTERN_FRAME && v.z > 1.0f)
 			frameTop = fminf( frameTop, v.y / (v.z * VIEW) );
-		if (v.pattern == PATTERN_DISPLAY)
+		// (the main display: the top half of the instruments texture; the lap times have the bottom)
+		if (v.pattern == PATTERN_DISPLAY && i % 3 == 2)
 		{
-			displayLeft = fminf( displayLeft, v.x );
-			displayRight = fmaxf( displayRight, v.x );
-			if (i % 3 == 2)
-			{
-				const ModelVertex &a = loaded.body[i - 2], &b = loaded.body[i - 1];
-				displayArea += 0.5f * glm::length( glm::cross( V( b.x - a.x, b.y - a.y, b.z - a.z ), V( v.x - a.x, v.y - a.y, v.z - a.z ) ) );
-			}
+			const ModelVertex &a = loaded.body[i - 2], &b = loaded.body[i - 1];
+			if (a.v > 0.501f || b.v > 0.501f || v.v > 0.501f)
+				continue;
+			displayLeft = fminf( displayLeft, fminf( a.x, fminf( b.x, v.x ) ) );
+			displayRight = fmaxf( displayRight, fmaxf( a.x, fmaxf( b.x, v.x ) ) );
+			displayArea += 0.5f * glm::length( glm::cross( V( b.x - a.x, b.y - a.y, b.z - a.z ), V( v.x - a.x, v.y - a.y, v.z - a.z ) ) );
 		}
 	}
 	Near( path, "the frame's top inner edge, on the screen,", frameTop, FRAME_TOP_ON_SCREEN, 0.03f, "" );

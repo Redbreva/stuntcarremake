@@ -85,16 +85,17 @@ def main():
     disp_uv = read_accessor(gltf, bin_chunk, disp_prim["attributes"]["TEXCOORD_0"])
     xs = [p[0] for p in disp_pos]
     width = max(xs) - min(xs)
-    top_pts = [p for p, uv in zip(disp_pos, disp_uv) if uv[1] < 0.5]
-    bot_pts = [p for p, uv in zip(disp_pos, disp_uv) if uv[1] > 0.5]
+    # (the instruments texture's top half: v 0 to 0.5; the lap-time display has the bottom half)
+    top_pts = [p for p, uv in zip(disp_pos, disp_uv) if uv[1] < 0.25]
+    bot_pts = [p for p, uv in zip(disp_pos, disp_uv) if uv[1] > 0.25]
     height = dist3(top_pts[0], [p for p in bot_pts if abs(p[0] - top_pts[0][0]) < 1e-4][0])
     aspect = width / height
     assert abs(aspect - 4.0) < 0.01, f"Display aspect ratio {aspect:.4f} != 4.0"
     u_vals = [uv[0] for uv in disp_uv]
     v_vals = [uv[1] for uv in disp_uv]
     assert abs(min(u_vals)) < 1e-4 and abs(max(u_vals) - 1.0) < 1e-4
-    assert abs(min(v_vals)) < 1e-4 and abs(max(v_vals) - 1.0) < 1e-4
-    print(f"Display: width={width:.4f}m, height={height:.4f}m, aspect={aspect:.4f}:1, UVs=[0..1]")
+    assert abs(min(v_vals)) < 1e-4 and abs(max(v_vals) - 0.5) < 1e-4
+    print(f"Display: width={width:.4f}m, height={height:.4f}m, aspect={aspect:.4f}:1, UVs=[0..1] by [0..0.5]")
 
     # 2. Check frame_top UVs: U around (0..1), V along left->right (0..1)
     ft_prim = gltf["meshes"][nodes["frame_top"]["mesh"]]["primitives"][0]
