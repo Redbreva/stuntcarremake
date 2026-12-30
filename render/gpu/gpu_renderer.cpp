@@ -114,6 +114,8 @@ unsigned Asphalt( int index )
 	}
 }
 const float ROAD_LINE_WIDTH = 0.025f;		// of the road's width, each side
+const int ROAD_STRIPS = 12;					// across the road between them
+const int ROAD_VERTICES = (ROAD_STRIPS + 2 + 2) * 6;	// for a segment: the road's strips and the two sides
 
 // Lighting (solid.vert): towards the sun (about 35 degrees up), how much light comes from all
 // round, and how much from the sun. The sky (sky.frag) puts the sun in the same place.
@@ -162,6 +164,15 @@ struct SolidVertex
 	float x, y, z;
 	float nx, ny, nz;
 	float r, g, b, a;
+};
+
+// Where a point of the track is on the road, for the rubber laid on it (track.vert, track.frag)
+struct RoadPlace
+{
+	float fromLine;			// across from the racing line, in units
+	float along;			// along the track from the start line, in units
+	float rubber;			// how much is laid there, 0 to 1 (0: not road)
+	float across;			// 0 at the road's left edge to 1 at its right
 };
 
 // What solid.vert's uniform buffer holds (std140: each part 16-byte aligned, as these are)
@@ -389,6 +400,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUTexture *depthTexture, *msaaTexture;		// for the window's size
 	Uint32 targetWidth, targetHeight;
 	Mesh sky, ground, track;
+	Mesh trackRoad;							// a RoadPlace for each of the track's vertices
 	Mesh scenery;									// the countryside round the track (render/gpu/scenery.cpp)
 	std::vector<SceneryTile> sceneryTiles;			// its squares, so that only those in view are drawn
 	SDL_GPUGraphicsPipeline *modelPipeline;			// the detailed models (model.vert, model.frag)
@@ -469,7 +481,7 @@ struct GpuRenderer : public IRenderer
 		SDL_zero( noFont );
 		statsFont = smallFont = largeFont = noFont;
 		Mesh none = { NULL, 0 };
-		sky = ground = track = scenery = carBody = frontWheel = rearWheel = none;
+		sky = ground = track = trackRoad = scenery = carBody = frontWheel = rearWheel = none;
 		modelPipeline = modelShadowPipeline = flamePipeline = NULL;
 		carFlame = cockpitFlame = none;
 		cockpitSteering = chain = none;
@@ -569,7 +581,7 @@ struct GpuRenderer : public IRenderer
 		CloseFont( dialFont );
 		CloseFont( dialSmallFont );
 		CloseFont( dialMidFont );
-		Mesh *meshes[] = { &sky, &ground, &track, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle[NEEDLE_SPEED], &cockpitNeedle[NEEDLE_REVS], &cockpitNeedle[NEEDLE_HEIGHT], &chain };
+		Mesh *meshes[] = { &sky, &ground, &track, &trackRoad, &scenery, &carBody, &frontWheel, &rearWheel, &cockpitBody, &cockpitWheel, &cockpitArms, &damageLights, &carFlame, &cockpitFlame, &cockpitSteering, &cockpitNeedle[NEEDLE_SPEED], &cockpitNeedle[NEEDLE_REVS], &cockpitNeedle[NEEDLE_HEIGHT], &chain };
 		for (size_t i = 0; i < sizeof(meshes) / sizeof(meshes[0]); i++)
 			if (meshes[i]->buffer) SDL_ReleaseGPUBuffer( device, meshes[i]->buffer );
 		if (depthTexture) SDL_ReleaseGPUTexture( device, depthTexture );
@@ -673,15 +685,19 @@ struct GpuRenderer : public IRenderer
 			sampleCount = SDL_GPU_SAMPLECOUNT_4;
 	}
 
-	// blend: how it goes over what's behind it, or NULL to cover it
+	// blend: how it goes over what's behind it, or NULL to cover it. road: with a second buffer of
+	// RoadPlace, one for each vertex
 	SDL_GPUGraphicsPipeline *CreateSolidPipeline( SDL_GPUShader *vs, SDL_GPUShader *fs, bool depthTest, bool depthWrite,
-												  const SDL_GPUColorTargetBlendState *blend = NULL )
+												  const SDL_GPUColorTargetBlendState *blend = NULL, bool road = false )
 	{
-		SDL_GPUVertexBufferDescription buffer;
-		SDL_zero( buffer );
-		buffer.pitch = sizeof(SolidVertex);
-		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-		SDL_GPUVertexAttribute attributes[3];
+		SDL_GPUVertexBufferDescription buffers[2];
+		SDL_zero( buffers );
+		buffers[0].pitch = sizeof(SolidVertex);
+		buffers[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+		buffers[1].slot = 1;
+		buffers[1].pitch = sizeof(RoadPlace);
+		buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+		SDL_GPUVertexAttribute attributes[4];
 		SDL_zero( attributes );
 		attributes[0].location = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
@@ -691,6 +707,9 @@ struct GpuRenderer : public IRenderer
 		attributes[2].location = 2;
 		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
 		attributes[2].offset = 6 * sizeof(float);
+		attributes[3].location = 3;
+		attributes[3].buffer_slot = 1;
+		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
 
 		SDL_GPUColorTargetDescription target;
 		SDL_zero( target );
@@ -702,10 +721,10 @@ struct GpuRenderer : public IRenderer
 		SDL_zero( info );
 		info.vertex_shader = vs;
 		info.fragment_shader = fs;
-		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-		info.vertex_input_state.num_vertex_buffers = 1;
+		info.vertex_input_state.vertex_buffer_descriptions = buffers;
+		info.vertex_input_state.num_vertex_buffers = road ? 2 : 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 3;
+		info.vertex_input_state.num_vertex_attributes = road ? 4 : 3;
 		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		info.multisample_state.sample_count = sampleCount;
@@ -836,12 +855,13 @@ struct GpuRenderer : public IRenderer
 		// the fragment shaders sample the two shadow maps
 		SDL_GPUShader *fs = CreateGpuShader( device, "solid_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
 		SDL_GPUShader *groundFs = CreateGpuShader( device, "ground_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
+		SDL_GPUShader *trackVs = CreateGpuShader( device, "track_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1 );
 		SDL_GPUShader *trackFs = CreateGpuShader( device, "track_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1 );
 		SDL_GPUShader *skyVs = CreateGpuShader( device, "sky_vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0 );
 		SDL_GPUShader *skyFs = CreateGpuShader( device, "sky_frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1 );
-		if (vs && fs && groundFs && trackFs && skyVs && skyFs)
+		if (vs && fs && groundFs && trackVs && trackFs && skyVs && skyFs)
 		{
-			trackPipeline = CreateSolidPipeline( vs, trackFs, true, true );
+			trackPipeline = CreateSolidPipeline( trackVs, trackFs, true, true, NULL, true );
 			skyPipeline = CreateSolidPipeline( skyVs, skyFs, false, false );
 			groundPipeline = CreateSolidPipeline( vs, groundFs, true, false );
 			solidPipeline = CreateSolidPipeline( vs, fs, true, true );
@@ -849,6 +869,7 @@ struct GpuRenderer : public IRenderer
 		if (vs) SDL_ReleaseGPUShader( device, vs );
 		if (fs) SDL_ReleaseGPUShader( device, fs );
 		if (groundFs) SDL_ReleaseGPUShader( device, groundFs );
+		if (trackVs) SDL_ReleaseGPUShader( device, trackVs );
 		if (trackFs) SDL_ReleaseGPUShader( device, trackFs );
 		if (skyVs) SDL_ReleaseGPUShader( device, skyVs );
 		if (skyFs) SDL_ReleaseGPUShader( device, skyFs );
@@ -1173,6 +1194,71 @@ struct GpuRenderer : public IRenderer
 
 	}
 
+	// A line across the road, from its left edge to its right, for working out where the rubber goes
+	struct RoadSection
+	{
+		glm::vec3 left, right;
+		float along;			// from the start line, in units
+		float line;				// where the racing line crosses it, 0 (left) to 1 (right)
+		float rubber;			// how much is laid there, 0 to 1
+	};
+
+	// The racing line and the rubber along it, for the road's segments (their near ends, in order;
+	// the last one leads to the first). For the picture only: the cars don't know about it.
+	// The line is a string pulled tight round the track, kept off the road's edges: it cuts the bends.
+	static void LayRubber( std::vector<RoadSection> &road, size_t start )
+	{
+		const float NEAREST = 0.27f;		// to the edges, across the road
+		const int PULLS = 600;
+		const size_t n = road.size();
+		if (n < 3)
+			return;
+		for (size_t i = 0; i < n; i++)
+			road[i].line = 0.5f;
+		for (int pull = 0; pull < PULLS; pull++)
+			for (size_t i = 0; i < n; i++)
+			{
+				const RoadSection &a = road[(i + n - 1) % n], &b = road[(i + 1) % n];
+				glm::vec3 middle = 0.5f * (glm::mix( a.left, a.right, a.line ) + glm::mix( b.left, b.right, b.line ));
+				glm::vec3 across = road[i].right - road[i].left;
+				float width2 = glm::dot( across, across );
+				if (width2 > 1.0f)
+					road[i].line = glm::clamp( glm::dot( middle - road[i].left, across ) / width2, NEAREST, 1.0f - NEAREST );
+			}
+
+		// Distances, from the start line, so that the marks' only join is under its paint
+		float along = 0.0f;
+		for (size_t k = 0; k < n; k++)
+		{
+			size_t i = (start + k) % n;
+			road[i].along = along;
+			along += glm::distance( (road[i].left + road[i].right) * 0.5f, (road[(i + 1) % n].left + road[(i + 1) % n].right) * 0.5f );
+		}
+
+		// More rubber where the tyres work harder: in bends, and in dips, where the cars land
+		std::vector<float> work( n );
+		for (size_t i = 0; i < n; i++)
+		{
+			glm::vec3 a = (road[(i + n - 1) % n].left + road[(i + n - 1) % n].right) * 0.5f, at = (road[i].left + road[i].right) * 0.5f;
+			glm::vec3 b = (road[(i + 1) % n].left + road[(i + 1) % n].right) * 0.5f;
+			glm::vec3 in = at - a, out = b - at;
+			float inLength = glm::length( in ), outLength = glm::length( out );
+			if (inLength < 1.0f || outLength < 1.0f)
+				continue;
+			glm::vec3 turn = out / outLength - in / inLength;
+			work[i] = (sqrtf( turn.x * turn.x + turn.z * turn.z ) + std::max( 0.0f, turn.y ) * 1.5f) / (0.5f * (inLength + outLength));
+		}
+		for (int pass = 0; pass < 12; pass++)		// spread along the road
+		{
+			std::vector<float> was = work;
+			for (size_t i = 0; i < n; i++)
+				work[i] = 0.25f * was[(i + n - 1) % n] + 0.5f * was[i] + 0.25f * was[(i + 1) % n];
+		}
+		const float HARD = 1.0f / 9000.0f;			// a bend this tight (1 / its radius) takes all it can
+		for (size_t i = 0; i < n; i++)
+			road[i].rubber = 0.75f + 0.25f * std::min( 1.0f, work[i] / HARD );
+	}
+
 	// The track, from the game's track pieces: each piece has four corners per cross-section
 	// (0 road left, 1 road right, 2 bottom left, 3 bottom right), in the game's colours
 	void UpdateTrack( const GameState &state )
@@ -1180,6 +1266,7 @@ struct GpuRenderer : public IRenderer
 		if (state.race.track == trackBuiltFor && state.race.super_league == trackBuiltSuperLeague)
 			return;
 		ReleaseMesh( track );
+		ReleaseMesh( trackRoad );
 		ReleaseMesh( scenery );
 		roadSurface.clear();
 		highestRoad = 0.0f;
@@ -1194,8 +1281,27 @@ struct GpuRenderer : public IRenderer
 		for (long p = 0; p < count; p++)
 			if (pieces[p].coords)
 				segments += pieces[p].numSegments;
-		SolidVertex *vertices = new SolidVertex[segments * 30];
+		SolidVertex *vertices = new SolidVertex[segments * ROAD_VERTICES];
 		SolidVertex *out = vertices;
+
+		// Where the racing line runs and how much rubber is on it
+		std::vector<RoadSection> sections;
+		size_t afterStart = 0;
+		for (long p = 0; p < count; p++)
+			for (long s = 0; pieces[p].coords && s < pieces[p].numSegments; s++)
+			{
+				const COORD_3D *c = pieces[p].coords + s * 4;
+				glm::vec3 at( static_cast<float>(pieces[p].x << PIECE_SHIFT), static_cast<float>(pieces[p].y << PIECE_SHIFT), static_cast<float>(pieces[p].z << PIECE_SHIFT) );
+				RoadSection section = { at + glm::vec3( c[0].x, c[0].y / 4.0f, c[0].z ), at + glm::vec3( c[1].x, c[1].y / 4.0f, c[1].z ), 0.0f, 0.5f, 0.0f };
+				sections.push_back( section );
+				if (p == state.race.start_piece && s == pieces[p].numSegments - 1)
+					afterStart = sections.size();
+			}
+		LayRubber( sections, sections.empty() ? 0 : afterStart % sections.size() );
+		std::vector<RoadPlace> places;
+		places.reserve( segments * ROAD_VERTICES );
+		size_t segment = 0;
+
 		for (long p = 0; p < count; p++)
 		{
 			const TRACK_PIECE &piece = pieces[p];
@@ -1208,41 +1314,59 @@ struct GpuRenderer : public IRenderer
 			{
 				const COORD_3D *c = piece.coords + s * 4;
 				bool startLine = (p == state.race.start_piece) && (s == piece.numSegments - 1);
+				const RoadSection &from = sections[segment], &to = sections[(segment + 1) % sections.size()];
+				segment++;
+				// (the width in plan: it's the same all round, where a banked road is wider along its slope)
+				float width = glm::distance( glm::vec2( from.left.x, from.left.z ), glm::vec2( from.right.x, from.right.z ) );
+				float length = glm::distance( (from.left + from.right) * 0.5f, (to.left + to.right) * 0.5f );
 				unsigned road = Asphalt( piece.roadColour[s] );
 				unsigned sides = TrackColour( piece.sidesColour );
 				SolidVertex v[8];
 				for (int k = 0; k < 8; k++)		// heights are stored four times larger
 					v[k] = MakeVertex( px + c[k].x, py + c[k].y / 4.0f, pz + c[k].z, road );
-				AddRoadSurface( v[0], v[4], v[5] );
-				AddRoadSurface( v[0], v[5], v[1] );
 				for (int k = 0; k < 8; k += 4)
 					highestRoad = std::max( highestRoad, std::max( v[k].y, v[k + 1].y ) - 1.0f );	// the ground is at 1
 
 				// The road, with a line down each edge, except on the start line and on the black
-				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates)
-				if (startLine)
-					AddQuad( out, Recolour( v[0], START_LINE, PAINT_GRAIN ), Recolour( v[4], START_LINE, PAINT_GRAIN ),
-							 Recolour( v[5], START_LINE, PAINT_GRAIN ), Recolour( v[1], START_LINE, PAINT_GRAIN ) );
-				else if (piece.roadColour[s] == SCR_BASE)
-					AddQuad( out, v[0], v[4], v[5], v[1] );
-				else
+				// (steep) segments (Track.cpp, CreateRoadTextureCoordinates). In strips, because where
+				// the banking changes the road is a smooth twist, as the game drives on it
+				// (Car_Behaviour.cpp, CalculateWorldRoadHeight), and two triangles would fold across it
+				bool lines = !startLine && piece.roadColour[s] != SCR_BASE;
+				bool twisted = fabsf( (v[4].y - v[0].y) - (v[5].y - v[1].y) ) > 0.5f;
+				if (!twisted)
 				{
-					unsigned line = ROAD_LINES[(piece.initialColour + s) & 1];
-					SolidVertex l0 = Mix( v[0], v[1], ROAD_LINE_WIDTH ), l4 = Mix( v[4], v[5], ROAD_LINE_WIDTH );
-					SolidVertex r1 = Mix( v[1], v[0], ROAD_LINE_WIDTH ), r5 = Mix( v[5], v[4], ROAD_LINE_WIDTH );
-					AddQuad( out, Recolour( v[0], line, PAINT_GRAIN ), Recolour( v[4], line, PAINT_GRAIN ),
-							 Recolour( l4, line, PAINT_GRAIN ), Recolour( l0, line, PAINT_GRAIN ) );
-					AddQuad( out, l0, l4, r5, r1 );
-					AddQuad( out, Recolour( r1, line, PAINT_GRAIN ), Recolour( r5, line, PAINT_GRAIN ),
-							 Recolour( v[5], line, PAINT_GRAIN ), Recolour( v[1], line, PAINT_GRAIN ) );
+					AddRoadSurface( v[0], v[4], v[5] );
+					AddRoadSurface( v[0], v[5], v[1] );
+				}
+				for (int strip = 0; strip < ROAD_STRIPS + 2; strip++)
+				{
+					bool edge = strip == 0 || strip == ROAD_STRIPS + 1;		// under the lines
+					float a = strip == 0 ? 0.0f : ROAD_LINE_WIDTH + (1.0f - 2.0f * ROAD_LINE_WIDTH) * (strip - 1) / ROAD_STRIPS;
+					float b = strip == ROAD_STRIPS + 1 ? 1.0f : ROAD_LINE_WIDTH + (1.0f - 2.0f * ROAD_LINE_WIDTH) * strip / ROAD_STRIPS;
+					SolidVertex q[4] = { Mix( v[0], v[1], a ), Mix( v[4], v[5], a ), Mix( v[4], v[5], b ), Mix( v[0], v[1], b ) };
+					if (twisted)
+					{
+						AddRoadSurface( q[0], q[1], q[2] );
+						AddRoadSurface( q[0], q[2], q[3] );
+					}
+					if (startLine || (lines && edge))
+						for (int k = 0; k < 4; k++)
+							q[k] = Recolour( q[k], startLine ? START_LINE : ROAD_LINES[(piece.initialColour + s) & 1], PAINT_GRAIN );
+					AddQuad( out, q[0], q[1], q[2], q[3] );
+					RoadPlace at[4] = { { (a - from.line) * width, from.along, from.rubber, a }, { (a - to.line) * width, from.along + length, to.rubber, a },
+										{ (b - to.line) * width, from.along + length, to.rubber, b }, { (b - from.line) * width, from.along, from.rubber, b } };
+					const RoadPlace corners[6] = { at[0], at[1], at[2], at[0], at[2], at[3] };		// AddQuad's order
+					places.insert( places.end(), corners, corners + 6 );
 				}
 				AddQuad( out, Recolour( v[0], sides, SIDE_GRAIN ), Recolour( v[2], sides, SIDE_GRAIN ),
 						 Recolour( v[6], sides, SIDE_GRAIN ), Recolour( v[4], sides, SIDE_GRAIN ) );
 				AddQuad( out, Recolour( v[5], sides, SIDE_GRAIN ), Recolour( v[7], sides, SIDE_GRAIN ),
 						 Recolour( v[3], sides, SIDE_GRAIN ), Recolour( v[1], sides, SIDE_GRAIN ) );
+				places.resize( static_cast<size_t>(out - vertices) );		// the sides: no rubber
 			}
 		}
 		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
+		trackRoad = UploadVertices( places.data(), static_cast<Uint32>(places.size()), sizeof(RoadPlace) );
 		delete[] vertices;
 
 		// The countryside, clear of the track's road edges, the same each time for each track
@@ -1294,10 +1418,11 @@ struct GpuRenderer : public IRenderer
 	}
 
 	// shadowed: the pipeline's fragment shader samples the shadow maps
+	// more: a second buffer, if the pipeline has one, with as many vertices
 	void DrawMesh( SDL_GPUCommandBuffer *cmd, SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline,
-				   const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model, bool shadowed )
+				   const Mesh &mesh, const glm::mat4 &viewProjection, const glm::mat4 &model, bool shadowed, const Mesh *more = NULL )
 	{
-		if (!mesh.buffer)
+		if (!mesh.buffer || (more && !more->buffer))
 			return;
 		SolidUniforms u = { viewProjection, model };
 		SDL_BindGPUGraphicsPipeline( pass, pipeline );
@@ -1307,8 +1432,8 @@ struct GpuRenderer : public IRenderer
 			SDL_GPUTextureSamplerBinding maps[2] = { { shadowNearMap, shadowSampler }, { shadowFarMap, shadowSampler } };
 			SDL_BindGPUFragmentSamplers( pass, 0, maps, 2 );
 		}
-		SDL_GPUBufferBinding binding = { mesh.buffer, 0 };
-		SDL_BindGPUVertexBuffers( pass, 0, &binding, 1 );
+		SDL_GPUBufferBinding bindings[2] = { { mesh.buffer, 0 }, { more ? more->buffer : NULL, 0 } };
+		SDL_BindGPUVertexBuffers( pass, 0, bindings, more ? 2 : 1 );
 		SDL_DrawGPUPrimitives( pass, mesh.vertices, 1, 0, 0 );
 	}
 
@@ -2528,7 +2653,7 @@ struct GpuRenderer : public IRenderer
 		DrawMesh( cmd, pass, skyPipeline, sky, identity, identity, false );
 		DrawMesh( cmd, pass, groundPipeline, ground, viewProjection, identity, true );
 		if (world)
-			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true );
+			DrawMesh( cmd, pass, trackPipeline, track, viewProjection, identity, true, &trackRoad );
 		ModelParams params;
 		params.state = glm::vec4( 0.0f, 0.0f, 0.0f, static_cast<float>( SDL_GetTicks() % 3600000 ) / 1000.0f );
 		params.options = glm::vec4( 0.0f );
