@@ -63,9 +63,7 @@ bool process_events()
 #else
 			bool repeat = false;	// SDL 1.2 doesn't say
 #endif
-			if( (key == SDLK_RETURN || key == SDLK_KP_ENTER) && (KeyMod( event ) & KMOD_ALT) )
-				break;		// Alt+Enter is not for the menus
-			GameKeyDown( key, repeat );
+			GameKeyDown( key, repeat, (KeyMod( event ) & KMOD_ALT) != 0 );
 			break;
 		}
 		case SDL_KEYUP:

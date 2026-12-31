@@ -1,5 +1,5 @@
 // platform/window.h on SDL 3: the same window as platform/window.cpp makes
-// with SDL 2. The handheld platforms (Pandora, CHIP) use SDL 1.2 and are not here.
+// with SDL 2. The handheld platforms (Pandora, CHIP) are not here.
 
 #include "dxstdafx.h"
 

@@ -45,10 +45,10 @@
 #include "render/gpu/panels.h"
 #include "platform/gamepad.h"
 #ifdef linux
-#include "platform/paths.h"
-#include "platform/window.h"
 #include "platform/input.h"
+#include "platform/paths.h"
 #include "platform/timing.h"
+#include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "audio/IAudio.h"
 #endif
@@ -58,7 +58,6 @@
 #endif
 
 #ifdef linux
-#include <unistd.h>
 #define STRING "%S"
 #else
 #define STRING L"%s"
@@ -2536,7 +2535,7 @@ IDirect3DDevice9 pd3dDevice;
 // The game's side of platform/input.cpp's process_events()
 
 // A key pressed, after the French keyboard mapping
-void GameKeyDown( UINT key, bool repeat )
+void GameKeyDown( UINT key, bool repeat, bool alt )
 {
 	keyPress = key;
 	switch( keyPress ) {
@@ -2613,9 +2612,7 @@ void GameKeyDown( UINT key, bool repeat )
 #endif
 
 	case SDLK_r:
-#ifdef USE_SDL2
 		if (repeat) break;	// turn once only while the key is held
-#endif
 		if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
 		break;
 
@@ -2695,7 +2692,8 @@ void GameKeyDown( UINT key, bool repeat )
 
 	case SDLK_RETURN:
 	case SDLK_KP_ENTER:
-		MenuKeyDown( keyPress, MENU_CHOOSE );	// not Alt+Enter: see process_events
+		if (! alt)
+			MenuKeyDown( keyPress, MENU_CHOOSE );
 		break;
 
 	case SDLK_ESCAPE:
@@ -3026,14 +3024,14 @@ int main(int argc, const char** argv)
 	ReplayRememberFolder();	// replay file names are relative to where the game was started
 #endif
 	PlatformUseDataFolder();	// cd into the folder with the game's data
-#ifdef USE_SDL2
 #ifdef USE_SDL3
 	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK)) {
 		printf("Could not initialise SDL3: %s\n", SDL_GetError());
-#else
+		exit(-1);
+	}
+#elif defined(USE_SDL2)
 	if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_JOYSTICK)==-1) {
 		printf("Could not initialise SDL2: %s\n", SDL_GetError());
-#endif
 		exit(-1);
 	}
 #else
