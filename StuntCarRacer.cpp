@@ -46,10 +46,10 @@
 #include "render/gpu/panels.h"
 #include "platform/gamepad.h"
 #ifdef linux
-#include "platform/paths.h"
-#include "platform/window.h"
 #include "platform/input.h"
+#include "platform/paths.h"
 #include "platform/timing.h"
+#include "platform/window.h"
 #include "platform/frame_stats.h"
 #include "audio/IAudio.h"
 #endif
@@ -59,7 +59,6 @@
 #endif
 
 #ifdef linux
-#include <unistd.h>
 #define STRING "%S"
 #else
 #define STRING L"%s"
@@ -73,11 +72,8 @@
 // Defines, constants, and global variables
 //-----------------------------------------------------------------------------
 
-#ifdef linux
-#define DEFAULT_FRAME_GAP	(6)		// 4 Used to limit frame rate.  Amiga StuntCarRacer uses value of 6 (called MIN.FRAMES)
-#else
-#define DEFAULT_FRAME_GAP	(4)
-#endif
+// Game logic runs every this many 50Hz ticks. Amiga StuntCarRacer uses 6 (called MIN.FRAMES).
+#define DEFAULT_FRAME_GAP	(6)
 
 #define	HEIGHT_ABOVE_ROAD	(100)
 
@@ -114,6 +110,11 @@ static bool canSwitchRenderer = false;		// F12 changes between them, and between
 static bool switchRenderer = false;			// do it before the next picture
 static bool canSwitchSounds = false;
 static bool hiResSounds[2] = {false, true};	// the sounds that go with the classic picture and with the hi-res one
+#endif
+#ifdef USE_HIRES_AUDIO
+static bool bHiresSounds = FALSE;			// --audio=hires, or the settings page, where F12 can't change the picture
+static bool canChooseSounds = false;		// ChooseAudio can change between them
+static void ChooseAudio( bool hires );
 #endif
 // The track menu, the track preview and GAME OVER are panels (render/gpu/panels.h) and not text
 static bool menuPanels = false;
@@ -1052,9 +1053,11 @@ DWORD input = lastInput;	// take copy of user input
 D3DXMATRIX matRot, matTemp, matTrans, matView;
 
 #ifndef linux
-// crude 60fps cap method...
+// Crude cap method: keep the game logic at the 50Hz game tick rate, as the
+// SDL builds' paced main loop does. The frame loop still runs at the display
+// rate, but passes without a game tick are skipped.
 static float lastFrame = 0.0f;
-#define FPSMAX (1.0f/60.f)
+#define FPSMAX (1.0f/50.f)
 	lastFrame += fElapsedTime;
 	if (lastFrame < FPSMAX)
 		return;
@@ -1421,6 +1424,11 @@ bool IsSettingUsed( SettingType setting )
 #ifndef linux
 	if (setting == SETTING_VOLUME) return false;
 #endif
+#ifdef USE_HIRES_AUDIO
+	if (setting == SETTING_SOUNDS) return canChooseSounds;
+#else
+	if (setting == SETTING_SOUNDS) return false;
+#endif
 	return true;
 	}
 
@@ -1439,6 +1447,9 @@ long GetGameSetting( SettingType setting )
 		case SETTING_PICTURE:	return hiResShown != switchRenderer;
 		case SETTING_HIRES_PICTURE_SOUNDS:		return hiResSounds[1];
 		case SETTING_CLASSIC_PICTURE_SOUNDS:	return hiResSounds[0];
+#endif
+#ifdef USE_HIRES_AUDIO
+		case SETTING_SOUNDS:	return bHiresSounds;
 #endif
 		default:				return GetSetting(setting);
 		}
@@ -1471,6 +1482,9 @@ static void UseSetting( SettingType setting, long value )
 		case SETTING_HIRES_PICTURE_SOUNDS:		hiResSounds[1] = (value != 0); HearPictureSounds(); break;
 		case SETTING_CLASSIC_PICTURE_SOUNDS:	hiResSounds[0] = (value != 0); HearPictureSounds(); break;
 #endif
+#ifdef USE_HIRES_AUDIO
+		case SETTING_SOUNDS:	ChooseAudio(value != 0); break;
+#endif
 		default:				break;
 		}
 	}
@@ -1480,7 +1494,7 @@ void ChangeGameSetting( SettingType setting, long value )
 	SetSetting(setting, value);
 	UseSetting(setting, value);
 
-	if (((setting == SETTING_VOLUME) || (setting == SETTING_HIRES_PICTURE_SOUNDS) ||
+	if (((setting == SETTING_VOLUME) || (setting == SETTING_SOUNDS) || (setting == SETTING_HIRES_PICTURE_SOUNDS) ||
 		 (setting == SETTING_CLASSIC_PICTURE_SOUNDS)) && HitCarSoundBuffer)
 		HitCarSoundBuffer->Play(0, 0, 0);	// to hear the difference
 	}
@@ -1490,7 +1504,7 @@ static void UseSavedSettings( void )
 	{
 	LoadSettings();
 	for (long i = 0; i < NUM_SETTINGS; i++)
-		if ((i != SETTING_VOLUME) && (i != SETTING_PICTURE) && (i != SETTING_HIRES_PICTURE_SOUNDS) &&
+		if ((i != SETTING_VOLUME) && (i != SETTING_SOUNDS) && (i != SETTING_PICTURE) && (i != SETTING_HIRES_PICTURE_SOUNDS) &&
 			(i != SETTING_CLASSIC_PICTURE_SOUNDS)) UseSetting((SettingType)i, GetSetting((SettingType)i));
 	}
 
@@ -2534,12 +2548,41 @@ static IRenderer *otherRenderer = NULL;	// the one F12 changes to, once it has b
 #endif
 static IAudio *audio = NULL;		// what plays the sounds: --audio, "classic" by default ("silent" when headless)
 
+#ifdef USE_HIRES_AUDIO
+// Where F12 can't change the picture: plays through the classic sounds, which have the samples and
+// OpenAL's device, or the new ones, which only exist while they are used
+static void ChooseAudio( bool hires )
+{
+	static IAudio *hiresAudio = NULL;
+
+	if (!canChooseSounds)
+		return;
+	if (hires && !hiresAudio)
+	{
+		hiresAudio = CreateHiresAudio();
+		if (!hiresAudio->Create())
+		{
+			printf("Could not start the hi-res sounds\n");
+			hires = false;
+		}
+	}
+	bHiresSounds = hires;
+	SetGameAudio( hires ? hiresAudio : audio );
+	if (!hires && hiresAudio)
+	{
+		hiresAudio->Destroy();
+		delete hiresAudio;
+		hiresAudio = NULL;
+	}
+}
+#endif
+
 IDirect3DDevice9 pd3dDevice;
 
 // The game's side of platform/input.cpp's process_events()
 
 // A key pressed, after the French keyboard mapping
-void GameKeyDown( UINT key, bool repeat )
+void GameKeyDown( UINT key, bool repeat, bool alt )
 {
 	keyPress = key;
 	switch( keyPress ) {
@@ -2616,9 +2659,7 @@ void GameKeyDown( UINT key, bool repeat )
 #endif
 
 	case SDLK_r:
-#ifdef USE_SDL2
 		if (repeat) break;	// turn once only while the key is held
-#endif
 		if (GameMode == GAME_IN_PROGRESS) bReversePressed = TRUE;
 		break;
 
@@ -2698,7 +2739,8 @@ void GameKeyDown( UINT key, bool repeat )
 
 	case SDLK_RETURN:
 	case SDLK_KP_ENTER:
-		MenuKeyDown( keyPress, MENU_CHOOSE );	// not Alt+Enter: see process_events
+		if (! alt)
+			MenuKeyDown( keyPress, MENU_CHOOSE );
 		break;
 
 	case SDLK_ESCAPE:
@@ -2910,7 +2952,7 @@ void FrameKeyPressed( int key )
 		else if (GetMenuPage() == MENU_MAIN)
 			ShowTrackMenu();
 		else
-			GameKeyDown( SDLK_s, false );
+			GameKeyDown( SDLK_s, false, false );
 		break;
 
 	case 2:
@@ -2928,7 +2970,7 @@ void FrameKeyPressed( int key )
 		break;
 
 	case 7:
-		GameKeyDown( SDLK_l, false );
+		GameKeyDown( SDLK_l, false, false );
 		break;
 
 	case 8:
@@ -2958,11 +3000,11 @@ void FrameKeyPressed( int key )
 
 	case 11:	// back to the tracks
 		bPaused = FALSE;
-		GameKeyDown( SDLK_m, false );
+		GameKeyDown( SDLK_m, false, false );
 		break;
 
 	default:	// F4, F5 and F12 are the game's own
-		GameKeyDown( SDLK_F1 + key - 1, false );
+		GameKeyDown( SDLK_F1 + key - 1, false, false );
 		break;
 	}
 }
@@ -3047,12 +3089,10 @@ void initialize_gl4es();
 double fLastTime;
 void em_main_loop()
 {
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
 	double fTime = DXUTGetTime();
 	process_events();	// no quit...
 	OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
-	OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+	renderer->DrawFrame( CurrentGameState(), 1.0 );
 	FinishGameTick( DXUTGetTime() );
 	PlatformSwap();
 
@@ -3212,14 +3252,14 @@ int main(int argc, const char** argv)
 	ReplayRememberFolder();	// replay file names are relative to where the game was started
 #endif
 	PlatformUseDataFolder();	// cd into the folder with the game's data
-#ifdef USE_SDL2
 #ifdef USE_SDL3
 	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK)) {
 		printf("Could not initialise SDL3: %s\n", SDL_GetError());
-#else
+		exit(-1);
+	}
+#elif defined(USE_SDL2)
 	if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_JOYSTICK)==-1) {
 		printf("Could not initialise SDL2: %s\n", SDL_GetError());
-#endif
 		exit(-1);
 	}
 #else
@@ -3241,6 +3281,9 @@ int main(int argc, const char** argv)
 	for (int i=1; i<argc; i++)
 		if (!strcmp(argv[i], "--record") || !strcmp(argv[i], "--replay"))
 			recorded = true;
+#ifdef STUNT_DEFAULT_AUDIO		// set by CMake (the Mac app: hires)
+	SetNormalSetting(SETTING_SOUNDS, !strcmp(STUNT_DEFAULT_AUDIO, "hires"));
+#endif
 #ifdef USE_GPU
 #ifdef STUNT_DEFAULT_RENDERER
 	SetNormalSetting(SETTING_PICTURE, !strcmp(STUNT_DEFAULT_RENDERER, "hires"));
@@ -3459,21 +3502,22 @@ int main(int argc, const char** argv)
 #ifdef USE_GPU
 	hiResSounds[0] = (GetSetting(SETTING_CLASSIC_PICTURE_SOUNDS) != 0);
 	hiResSounds[1] = (GetSetting(SETTING_HIRES_PICTURE_SOUNDS) != 0);
-	if (!audioName) audioName = hiResSounds[hiResShown] ? "hires" : "classic";
+	if (!audioName && (canSwitchRenderer || hiResShown)) audioName = hiResSounds[hiResShown] ? "hires" : "classic";
 	canSwitchSounds = canSwitchRenderer && (!strcmp(audioName, "hires") || !strcmp(audioName, "classic"));
 	if (canSwitchSounds) hiResSounds[hiResShown] = !strcmp(audioName, "hires");
 #endif
-#ifdef STUNT_DEFAULT_AUDIO
-	if (!audioName) audioName = STUNT_DEFAULT_AUDIO;	// set by CMake (the Mac app: hires)
-#else
-	if (!audioName) audioName = "classic";
+	bool hiresSounds = false;
+#ifdef USE_HIRES_AUDIO
+	if (!audioName) audioName = GetSetting(SETTING_SOUNDS) ? "hires" : "classic";
+	hiresSounds = !strcmp(audioName, "hires");
 #endif
+	if (!audioName) audioName = "classic";
 #ifdef USE_GPU
 	if (canSwitchSounds)
 		audio = CreateBothAudio( hiResSounds[hiResShown] );
 	else
 #endif
-	audio = CreateAudio( audioName );
+	audio = CreateAudio( hiresSounds ? "classic" : audioName );	// ChooseAudio adds the hi-res one, below
 	if (!audio) {
 		printf("Unknown audio \"%s\"\n", audioName);
 		exit(1);
@@ -3497,6 +3541,13 @@ int main(int argc, const char** argv)
 
 	DSInit();
 	DSSetMode();
+#ifdef USE_HIRES_AUDIO
+	canChooseSounds = strcmp(audioName, "silent") != 0;
+#ifdef USE_GPU
+	if (canSwitchSounds) canChooseSounds = false;
+#endif
+	ChooseAudio( hiresSounds );
+#endif
 
 	glClearColor(0,0,0,1);
 #ifdef __EMSCRIPTEN__
@@ -3546,6 +3597,9 @@ int main(int argc, const char** argv)
 		pacer.Wait();
 		fLastTime = fTime;
     }
+#endif
+#ifdef USE_HIRES_AUDIO
+	ChooseAudio( false );
 #endif
 	FreeData();
 

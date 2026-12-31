@@ -29,14 +29,11 @@ extern long player_current_piece, player_current_segment;
 extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
-extern long player_z_speed;			// Car_Behaviour.cpp
+extern long player_z_speed, touching_road;	// Car_Behaviour.cpp
 long PlayerSteering( void );		// core/car_behaviour_unit.cpp
 bool PlayerOnChains( void );
-int PlayerEdgeSide( void );
 void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken );
 extern bool bCrane, drop_start_done;	// Car_Behaviour.cpp
-void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accelerate );
-void OpponentSoundValues( long *speed, long *acceleration );	// core/opponent_behaviour_unit.cpp
 
 // Lap times, kept as the game steps (RecordGameStep): a clock that runs while racing and not paused
 static double raceClock = 0.0, clockRead = 0.0;
@@ -78,10 +75,8 @@ const GameState &CurrentGameState( void )
 	driver.segment = player_current_segment;
 	driver.rival_distance = CalculateOpponentsDistance();
 	driver.rival_behind = opponent_behind_player;
-	long onRoad, accelerate;
-	PlayerSoundValues( &driver.revs, &driver.slide, &onRoad, &accelerate );
-	driver.on_road = onRoad != 0;
-	player.accelerating = accelerate != 0;
+	PlayerSoundValues( &driver.revs, &driver.slide, &player.accelerating );
+	driver.on_road = (touching_road != 0);
 	driver.edge_side = PlayerEdgeSide();
 	driver.sparks = SparksShown( &driver.spark_ferocity );
 	PlayerWheelDepths( player.y, driver.wheel_depth, &driver.wheels_broken );
@@ -91,9 +86,7 @@ const GameState &CurrentGameState( void )
 	opponent.id = opponentsID;
 	opponent.piece = opponents_current_piece;
 	opponent.lap = lapNumber[OPPONENT];
-	long acceleration;
-	OpponentSoundValues( &opponent.forward_speed, &acceleration );
-	opponent.accelerating = acceleration > 0;
+	OpponentSoundValues( &opponent.forward_speed, &opponent.accelerating );
 	opponent.on_chains = bCrane && !drop_start_done;
 
 	ViewOf &view = state.views[0];

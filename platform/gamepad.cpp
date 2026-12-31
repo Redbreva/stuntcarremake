@@ -172,7 +172,7 @@ void GamepadEvent( const SDL_Event &event, GameModeType gameMode, bool paused )
 		break;
 
 	case SDL_EVENT_GAMEPAD_REMOVED:
-		if( pad && event.gdevice.which == SDL_GetGamepadID( pad ) )
+		if( ThisPad( event.gdevice.which ) )
 		{
 			SDL_CloseGamepad( pad );
 			pad = NULL;

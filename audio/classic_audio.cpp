@@ -9,25 +9,8 @@
 // The game's sound as it has always been on Linux and the Mac: OpenAL, through sound_openal.cpp,
 // making the same calls dx_linux's IDirectSoundBuffer8 made before IAudio.
 
-#include <stddef.h>
+#include "dx_linux.h"
 #include "audio/IAudio.h"
-
-typedef struct sound_source_t sound_source_t;
-typedef struct sound_buffer_t sound_buffer_t;
-bool sound_init( void );
-void sound_destroy( void );
-sound_buffer_t * sound_load( void* data, int size, int bits, int sign, int channels, int freq );
-sound_source_t * sound_source( sound_buffer_t * buffer );
-void sound_play( sound_source_t * s );
-void sound_play_looping( sound_source_t * s );
-void sound_stop( sound_source_t * s );
-void sound_release_source( sound_source_t * s );
-void sound_release_buffer( sound_buffer_t * s );
-void sound_set_frequency( sound_source_t * source, long frequency );
-void sound_volume( sound_source_t * s, long decibels );
-void sound_pan( sound_source_t * s, long pan );
-void sound_set_position( sound_source_t * s, long newpos );
-long sound_get_position( sound_source_t * s );
 
 namespace {
 
@@ -129,6 +112,7 @@ struct ClassicAudio : public IAudio
 		sound_source_t *s = Source( id );
 		if (!s)
 			return false;
+#warning TODO: conversion lPan to OpenAL panning
 		sound_pan( s, pan );
 		return true;
 	}

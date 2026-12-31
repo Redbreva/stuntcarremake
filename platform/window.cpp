@@ -118,7 +118,7 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 			screenH = options.height > 0 ? options.height : 480;
 		}
 	} else {
-		// Match the Windows build: open at roughly half the options.desktop size,
+		// Match the Windows build: open at roughly half the desktop size,
 		// keeping the 16:10 aspect ratio. Custom dimensions/scale still win.
 		if(options.width > 0) {
 			screenW = options.width;

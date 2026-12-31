@@ -28,8 +28,8 @@ const float VOICE_GAIN[EFFECT_COUNT] = { 1.1f, 2.3f, 2.0f, 1.25f };
 
 // Scraping along the edge: a metal rasp, made of four bands of noise (a rumble, the body, grit
 // and rasp) and sparks crackling. The metal catches and slips: "grabs" come more often the faster
-// the car goes, each dying away over a few milliseconds. The levels were worked out for test recordings
-// (Mark chose the brightest of three, 2026-12-18) for about this share of the sound in each band:
+// the car goes, each dying away over a few milliseconds. The levels give about this share of the
+// sound in each band:
 // 10% under 200 Hz, 27% to 800, 30% to 2 kHz, 30% to 5 kHz and 3% sparks.
 const float SCRAPE_RUMBLE = 1.417f, SCRAPE_BODY = 1.519f, SCRAPE_GRIT = 1.211f, SCRAPE_RASP = 1.408f,
 	SCRAPE_SPARKS = 0.431f;

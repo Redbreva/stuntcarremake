@@ -1,5 +1,5 @@
 // platform/window.h on SDL 3: the same window as platform/window.cpp makes
-// with SDL 2. The handheld platforms (Pandora, CHIP) use SDL 1.2 and are not here.
+// with SDL 2. The handheld platforms (Pandora, CHIP) are not here.
 
 #include "dxstdafx.h"
 
@@ -52,7 +52,9 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	SDL_GL_SetAttribute( SDL_GL_GREEN_SIZE, 5 );
 	SDL_GL_SetAttribute( SDL_GL_BLUE_SIZE, 5 );
 	SDL_GL_SetAttribute( SDL_GL_ALPHA_SIZE, 0 );	// SDL 2's default; SDL 3 asks for 8 bits
-	SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
+	// SDL 3 prefers Wayland, where a window gets the smallest depth buffer that will do. With 16 bits,
+	// parts of the track disappear in the distance. X11 gives 24 bits whichever is asked for.
+	SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 24 );
 	SDL_GL_SetAttribute( SDL_GL_DOUBLEBUFFER, 1 );
 	if( !options.nomsaa ) {
 		SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 1 );
@@ -119,6 +121,10 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	}
 
 	window = SDL_CreateWindow( title, screenW, screenH, flags );
+	if( window == NULL ) {
+		SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
+		window = SDL_CreateWindow( title, screenW, screenH, flags );
+	}
 	if( window == NULL && GL_MSAA ) {
 		// fallback to no MSAA
 		GL_MSAA = 0;
@@ -142,6 +148,10 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 	glWindow = window;
 	if( !options.opengl ) {
 		glWindow = SDL_CreateWindow( "OpenGL", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN );
+		if( glWindow == NULL ) {
+			SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
+			glWindow = SDL_CreateWindow( "OpenGL", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN );
+		}
 		if( glWindow == NULL ) {
 			printf( "Couldn't create the OpenGL window: %s\n", SDL_GetError() );
 			exit( -2 );

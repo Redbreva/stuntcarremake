@@ -83,8 +83,8 @@ set(STUNT_DXSDK_DIR "" CACHE PATH "Microsoft DirectX SDK (June 2010) root direct
 if(STUNT_PLATFORM STREQUAL "EMSCRIPTEN" OR STUNT_PLATFORM STREQUAL "MACOS")
     set(STUNT_SDL2 ON CACHE BOOL "Use SDL 2 instead of SDL 1.2" FORCE)
 endif()
-if(STUNT_SDL3 AND (STUNT_PLATFORM STREQUAL "WINDOWS" OR STUNT_PLATFORM STREQUAL "EMSCRIPTEN"))
-    message(FATAL_ERROR "STUNT_SDL3 is for the Linux and macOS builds")
+if(STUNT_SDL3 AND STUNT_PLATFORM MATCHES "^(WINDOWS|EMSCRIPTEN|PANDORA|CHIP)$")
+    message(FATAL_ERROR "STUNT_SDL3 is not for STUNT_PLATFORM=${STUNT_PLATFORM}")
 endif()
 
 set(STUNT_SOURCES
@@ -287,15 +287,15 @@ elseif(STUNT_PLATFORM STREQUAL "MACOS")
 endif()
 
 if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
-    # The hi-res audio: sounds made as they play, on their own thread
+    # The new sounds are made on a thread of their own
     find_package(Threads REQUIRED)
     list(APPEND STUNT_PLATFORM_DEFINITIONS USE_HIRES_AUDIO)
     target_sources(stuntcarracer PRIVATE
+        audio/engine_synth.cpp
+        audio/engine_synth.h
         audio/hires_audio.cpp
         audio/sound_synth.cpp
-        audio/sound_synth.h
-        audio/engine_synth.cpp
-        audio/engine_synth.h)
+        audio/sound_synth.h)
     target_link_libraries(stuntcarracer PRIVATE Threads::Threads)
     # Test runs of the made sounds as WAV files (not built by default): tools/engine_lab.cpp
     add_executable(engine_lab EXCLUDE_FROM_ALL tools/engine_lab.cpp audio/engine_synth.cpp audio/sound_synth.cpp)

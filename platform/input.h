@@ -6,7 +6,7 @@
 bool process_events();
 
 // The game's reactions, in StuntCarRacer.cpp. Keys are SDL key codes.
-void GameKeyDown( UINT key, bool repeat );
+void GameKeyDown( UINT key, bool repeat, bool alt );
 void GameKeyUp( UINT key );
 #ifdef USE_SDL2
 void GameWindowResized( int drawable_width, int drawable_height );

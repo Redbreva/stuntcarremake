@@ -19,8 +19,9 @@ typedef enum
 	SETTING_VOLUME,			// 0 to 10
 	SETTING_TRACK,			// the last track, 1 to 8
 	SETTING_SUPER_LEAGUE,	// the last league, 0 or 1
+	SETTING_SOUNDS,			// 0 classic, 1 hi-res: where F12 can't change the picture
 	SETTING_PICTURE,		// 0 classic, 1 hi-res
-	SETTING_HIRES_PICTURE_SOUNDS,	// each picture has its own: 0 classic, 1 hi-res
+	SETTING_HIRES_PICTURE_SOUNDS,	// with F12, each picture has its own
 	SETTING_CLASSIC_PICTURE_SOUNDS,
 	NUM_SETTINGS
 	} SettingType;

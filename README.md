@@ -7,10 +7,11 @@ This is a port to Linux, macOS, OpenPandora and the web of Stunt Car Racer Remak
 ## What each build can do
 
 Apart from Windows, the builds use SDL for the window, keyboard and gamepads,
-either SDL2 or the older SDL 1.2. The web build always uses SDL2, and the macOS
-build SDL2 unless it is built with SDL 3 (see Building).
+either SDL2 or the older SDL 1.2. The web build always uses SDL2, and so does the
+macOS build unless it is built with SDL 3 (see Building).
 Linux uses SDL 1.2 unless it is built with `-DSTUNT_SDL2=ON` (see Building).
-This README calls the builds that use SDL2 "SDL2 builds".
+This README calls the builds that use SDL2 "SDL2 builds". Builds with SDL 3 can do
+the same.
 
 | | Windows | macOS | Linux, SDL2 | Linux, SDL 1.2 | Web |
 | --- | --- | --- | --- | --- | --- |
@@ -20,6 +21,7 @@ This README calls the builds that use SDL2 "SDL2 builds".
 | Gamepad D-pad for turning | No | Yes | Yes | No | Yes |
 | Smooth drawing | No | Yes | Yes | No | No |
 | Sound volume | No | Yes | Yes | Yes | Yes |
+| Hi-res sounds | No | Yes | Yes | Yes | No |
 | Settings are saved | Yes (untested) | Yes | Yes | Yes | No |
 
 The other platforms (Pandora, Pyra, ODROID, CHIP) use SDL 1.2 by default.
@@ -40,8 +42,8 @@ cmake --build build -j
 Useful options:
 
 - `STUNT_SDL2=ON` uses SDL2 instead of SDL 1.2 (default: SDL 1.2)
-- `STUNT_SDL3=ON` uses SDL 3 and SDL3_ttf instead (packages `libsdl3-dev`
-  and `libsdl3-ttf-dev`); everything the SDL2 build does, it does too
+- `STUNT_SDL3=ON` uses SDL 3 and SDL3_ttf instead (`libsdl3-dev` and
+  `libsdl3-ttf-dev` on Debian and Ubuntu)
 - `STUNT_GLES=ON` uses OpenGL ES instead of desktop OpenGL
 - `STUNT_32BIT=ON` builds a 32-bit executable
 - `-DCMAKE_BUILD_TYPE=Debug|Release|Profile` selects the build configuration
@@ -60,8 +62,8 @@ open build/StuntCarRacer.app
 ```
 
 This makes an app with the data files inside. It still needs the Homebrew
-libraries to run. It uses SDL2; for SDL 3, `brew install sdl3 sdl3_ttf`
-and add `-DSTUNT_SDL3=ON`. Tested on Apple Silicon.
+libraries to run. It uses SDL2; for SDL 3, `brew install sdl3 sdl3_ttf` and add
+`-DSTUNT_SDL3=ON`. Tested on Apple Silicon.
 
 Cmd+Return switches full screen on and off.
 
@@ -266,6 +268,15 @@ physics steps, so the picture is about one step (roughly 120 ms) behind the
 game. The physics and the 50 Hz game tick are not changed. It is off by
 default: switch it on on the settings page, start the game with `--smooth`, or press I
 while playing. The track menu and preview are drawn the same way.
+
+## Hi-res sounds
+
+The macOS and Linux builds have a second set of sounds, made while you play instead of
+taken from recordings: a V8 engine that follows the revs and the accelerator, landings,
+crashes, skids, scraping along the edge of the track, gravel and wind. The opponent's
+engine is heard from the side it is on. The classic picture starts with the original
+sounds and the hi-res one with the new ones: choose with "Sounds" on the settings page, or
+start the game with `--audio=hires` or `--audio=classic`.
 
 ## Saved settings
 

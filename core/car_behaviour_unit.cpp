@@ -47,23 +47,6 @@ bool PlayerOnChains( void )
 	return on_chains != 0;
 }
 
-// For the hi-res audio: the engine's revs, the car's sideways speed, whether it is on the road,
-// and whether the accelerator is down
-void PlayerSoundValues( long *revs, long *slide, long *onRoad, long *accel )
-{
-	*revs = engineRevs;
-	*slide = player_x_speed;
-	*onRoad = touching_road;
-	*accel = accelerate;
-}
-
-// For the hi-res audio: the edge of the track a wheel has just gone over, on the ticks the car
-// moves (which_side_byte, cleared after DrawSparks): -1 the left edge, 1 the right, 0 neither
-int PlayerEdgeSide( void )
-{
-	return which_side_byte == 0x80 ? -1 : (which_side_byte == 0x40 ? 1 : 0);
-}
-
 // The variables checked by reference/fidelity-check/shim.c, in the same order
 void HashCarState( ReplayHash *hash )
 {

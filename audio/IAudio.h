@@ -54,15 +54,20 @@ struct IAudio
 	virtual ~IAudio() {}
 };
 
-// The audio called name ("classic", "hires" or "silent"), or NULL if there isn't one
+// The audio called name ("classic" or "silent"), or NULL if there isn't one
 IAudio *CreateAudio( const char *name );
+
+// New sounds, made while playing (not on the web). They share the classic audio's OpenAL device, so
+// Create fails unless that is open
+IAudio *CreateHiresAudio( void );
 
 // "classic" and "hires" together, with one of them heard, so that the sounds can change during a
 // game. HearHiResAudio says which; without both it does nothing. NULL if this build has no "hires".
 IAudio *CreateBothAudio( bool hires );
 void HearHiResAudio( bool hires );
 
-// The audio the game plays through: a silent one until SetGameAudio is called
+// The audio the game plays through: a silent one until SetGameAudio is called. Set the classic one
+// (or both) before the first sound is loaded, as the hi-res one doesn't keep the samples
 IAudio *GameAudio( void );
 void SetGameAudio( IAudio *audio );
 

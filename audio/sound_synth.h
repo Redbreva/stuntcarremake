@@ -6,7 +6,7 @@
  * Public License v3 or later. See LICENSE and THIRD-PARTY.md.
  */
 
-// All the hi-res audio's sounds, made as they play (no recordings): the V8 (audio/engine_synth.h),
+// All the new sounds, made as they play (no recordings): the V8 (audio/engine_synth.h),
 // the knocks and crashes, and the sounds that last while something goes on (the tyres skidding,
 // scraping along the track's edge, running on the ground off the track, the wind).
 
