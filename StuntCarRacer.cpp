@@ -2859,12 +2859,10 @@ void initialize_gl4es();
 double fLastTime;
 void em_main_loop()
 {
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
 	double fTime = DXUTGetTime();
 	process_events();	// no quit...
 	OnFrameMove( &pd3dDevice, fTime, fTime - fLastTime, NULL );
-	OnFrameRender( &pd3dDevice, fTime, fTime - fLastTime, NULL );
+	renderer->DrawFrame( CurrentGameState(), 1.0 );
 	FinishGameTick( DXUTGetTime() );
 	PlatformSwap();
 

@@ -27,8 +27,7 @@ struct IRenderer
 	// window, then anything over the whole window (dividers, a shared map). fraction: how far to
 	// draw between the previous game step (0) and the latest (1); below 1 only with smooth drawing
 	virtual void DrawFrame( const GameState &state, double fraction ) = 0;
-	// How many views it can draw at once (split screen): the game asks before offering more than
-	// one. Both renderers draw one for now
+	// How many views it can draw at once. Nothing asks yet: it is for split screen
 	virtual int MaxViews( void ) { return 1; }
 	// true: always draw one picture per screen refresh, between the game steps in
 	// RecentGameSteps(). false: only with --smooth or the I key (the classic renderer)
