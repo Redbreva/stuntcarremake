@@ -287,15 +287,15 @@ elseif(STUNT_PLATFORM STREQUAL "MACOS")
 endif()
 
 if(NOT STUNT_PLATFORM STREQUAL "WINDOWS" AND NOT STUNT_PLATFORM STREQUAL "EMSCRIPTEN")
-    # The hi-res audio: sounds made as they play, on their own thread
+    # The new sounds are made on a thread of their own
     find_package(Threads REQUIRED)
     list(APPEND STUNT_PLATFORM_DEFINITIONS USE_HIRES_AUDIO)
     target_sources(stuntcarracer PRIVATE
+        audio/engine_synth.cpp
+        audio/engine_synth.h
         audio/hires_audio.cpp
         audio/sound_synth.cpp
-        audio/sound_synth.h
-        audio/engine_synth.cpp
-        audio/engine_synth.h)
+        audio/sound_synth.h)
     target_link_libraries(stuntcarracer PRIVATE Threads::Threads)
     # Test runs of the made sounds as WAV files (not built by default): tools/engine_lab.cpp
     add_executable(engine_lab EXCLUDE_FROM_ALL tools/engine_lab.cpp audio/engine_synth.cpp audio/sound_synth.cpp)

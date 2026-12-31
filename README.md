@@ -21,6 +21,7 @@ the same.
 | Gamepad D-pad for turning | No | Yes | Yes | No | Yes |
 | Smooth drawing | No | Yes | Yes | No | No |
 | Sound volume | No | Yes | Yes | Yes | Yes |
+| Hi-res sounds | No | Yes | Yes | Yes | No |
 | Settings are saved | Yes (untested) | Yes | Yes | Yes | No |
 
 The other platforms (Pandora, Pyra, ODROID, CHIP) use SDL 1.2 by default.
@@ -231,6 +232,15 @@ physics steps, so the picture is about one step (roughly 120 ms) behind the
 game. The physics and the 50 Hz game tick are not changed. It is off by
 default: switch it on on the settings page, start the game with `--smooth`, or press I
 while playing. The track menu and preview are drawn the same way.
+
+## Hi-res sounds
+
+The macOS and Linux builds have a second set of sounds, made while you play instead of
+taken from recordings: a V8 engine that follows the revs and the accelerator, landings,
+crashes, skids, scraping along the edge of the track, gravel and wind. The opponent's
+engine is heard from the side it is on. The classic picture starts with the original
+sounds and the hi-res one with the new ones: choose with "Sounds" on the settings page, or
+start the game with `--audio=hires` or `--audio=classic`.
 
 ## Saved settings
 

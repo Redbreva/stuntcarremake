@@ -11,9 +11,6 @@
 #include "audio/IAudio.h"
 
 extern IAudio *CreateClassicAudio( void );
-#ifdef USE_HIRES_AUDIO
-extern IAudio *CreateHiresAudio( void );
-#endif
 
 namespace {
 
@@ -35,8 +32,8 @@ struct SilentAudio : public IAudio
 };
 
 #ifdef USE_HIRES_AUDIO
-// Both get every call, so the one not heard is always ready. They share OpenAL's device and
-// context (sound_init opens them once, and the first Destroy closes them).
+// Both get every call, so the one not heard is always ready. They share OpenAL's device, which the
+// classic one opens and closes.
 struct BothAudio : public IAudio
 {
 	IAudio *classic, *hires;
@@ -53,7 +50,7 @@ struct BothAudio : public IAudio
 	}
 	bool Result( bool c, bool h ) { return hiresHeard ? h : c; }
 
-	bool Create( void ) { bool h = hires->Create(), c = classic->Create(); return Result( c, h ); }
+	bool Create( void ) { bool c = classic->Create(), h = hires->Create(); return Result( c, h ); }
 	void Destroy( void ) { hires->Destroy(); classic->Destroy(); }		// hires first: its thread uses the context
 	bool Load( SoundId id, const void *pcm, long bytes ) { bool c = classic->Load( id, pcm, bytes ), h = hires->Load( id, pcm, bytes ); return Result( c, h ); }
 	void Unload( SoundId id ) { classic->Unload( id ); hires->Unload( id ); }
@@ -78,10 +75,6 @@ IAudio *CreateAudio( const char *name )
 {
 	if (!strcmp( name, "classic" ))
 		return CreateClassicAudio();
-#ifdef USE_HIRES_AUDIO
-	if (!strcmp( name, "hires" ))
-		return CreateHiresAudio();
-#endif
 	if (!strcmp( name, "silent" ))
 		return new SilentAudio();
 	return NULL;

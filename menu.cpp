@@ -82,7 +82,8 @@ static const struct
 	{L"Damage wrecks the car", SETTING_WRECK},
 	{L"Crane", SETTING_CRANE},
 	{L"Scenery", SETTING_SCENERY},
-	{L"Sounds", SETTING_HIRES_PICTURE_SOUNDS},	// only the one for the picture that is shown is used
+	{L"Sounds", SETTING_SOUNDS},				// only one of these three is used at a time
+	{L"Sounds", SETTING_HIRES_PICTURE_SOUNDS},
 	{L"Sounds", SETTING_CLASSIC_PICTURE_SOUNDS},
 	{L"Sound volume", SETTING_VOLUME}
 };
@@ -237,7 +238,8 @@ void GetMenuRowParts (long row, MenuRowParts *parts)
 	if (setting == NUM_SETTINGS)
 		return;
 	const long value = GetGameSetting(setting);
-	if ((setting == SETTING_PICTURE) || (setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS))
+	if ((setting == SETTING_PICTURE) || (setting == SETTING_SOUNDS) ||
+		(setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS))
 		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"Hi-res" : L"Classic" );
 	else if (GetSettingMaximum(setting) == 1)
 		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"On" : L"Off" );

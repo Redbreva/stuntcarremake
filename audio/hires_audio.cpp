@@ -12,6 +12,7 @@
 // the rest (the revs, the throttle, a skid). It only reads: nothing here changes the game.
 //
 // The sound is made on its own thread and streamed to OpenAL, a few milliseconds at a time.
+// OpenAL's device must be open already (the classic audio's Create). It is closed by the classic audio too.
 // STUNT_AUDIO_RECORD=<file.wav> also writes what was played to a WAV file, for checking it.
 
 #include <math.h>
@@ -33,9 +34,6 @@
 #include "core/GameState.h"
 #include "render/camera.h"
 
-bool sound_init( void );		// sound_openal.cpp: opens the device and the context
-void sound_destroy( void );
-
 namespace {
 
 const int RATE = 44100;
@@ -44,12 +42,11 @@ const int BUFFERS = 4;
 
 // The game's rev counter (engineRevs, 0 to 4782 at most) as an engine's revs per minute
 const float REVS_FULL = 4782.0f, RPM_IDLE = 850.0f, RPM_TOP = 6400.0f;
-// how long a sound the game repeats every frame (scraping, running off the track) lasts after its
-// last call, in the game's frames
-const int HOLD_FRAMES = 2;
-// The game calls the scrape only once each picture, every frame gap (6 ticks at normal speed), but
-// the scene is set every tick: held for 2, the scrape was on a third of the time and never reached
-// its full loudness. It is held for a whole frame gap and one tick more.
+// how long the sound of running off the track, which the game repeats every tick, lasts after its
+// last call, in ticks
+const int HOLD_TICKS = 2;
+// The scrape is called only when the car moves, every frame gap (6 ticks at normal speed), but the
+// scene is set every tick, so it is held for a whole frame gap and one tick more
 int ScrapeHoldTicks( void )
 {
 	float speed = CurrentGameState().race.speed;		// DEFAULT_FRAME_GAP / frame gap: 6 wherever these sounds are
@@ -107,8 +104,9 @@ struct HiresAudio : public IAudio
 
 	bool Create( void )
 	{
-		if (!sound_init())
+		if (!alcGetCurrentContext())
 			return false;
+		alGetError();
 		alGenSources( 1, &source );
 		alGenBuffers( BUFFERS, buffers );
 		alSourcei( source, AL_SOURCE_RELATIVE, AL_TRUE );
@@ -119,9 +117,9 @@ struct HiresAudio : public IAudio
 			alBufferData( buffers[i], AL_FORMAT_STEREO16, silence, sizeof(silence), RATE );
 		alSourceQueueBuffers( source, BUFFERS, buffers );
 		alSourcePlay( source );
+		streaming = true;
 		if (alGetError() != AL_NO_ERROR)
 			return false;
-		streaming = true;
 		running = true;
 		thread = std::thread( &HiresAudio::Stream, this );
 		printf( "Audio: hi-res (sounds made as they play)\n" );
@@ -132,8 +130,10 @@ struct HiresAudio : public IAudio
 	// device, or anything else without a left and right, it mixes them as it sees fit.)
 	void PlayStraightThrough( void )
 	{
+#ifdef AL_REMIX_UNMATCHED_SOFT		// not in older versions of OpenAL Soft
 		if (alIsExtensionPresent( "AL_SOFT_direct_channels_remix" ))
 			alSourcei( source, AL_DIRECT_CHANNELS_SOFT, AL_REMIX_UNMATCHED_SOFT );
+#endif
 	}
 
 	void Destroy( void )
@@ -150,7 +150,6 @@ struct HiresAudio : public IAudio
 			alDeleteBuffers( BUFFERS, buffers );
 			streaming = false;
 		}
-		sound_destroy();
 		if (recordTo)
 			WriteRecording();
 	}
@@ -268,7 +267,7 @@ struct HiresAudio : public IAudio
 		s->opponentSide = -seen.x / (glm::length( seen ) + 100.0f);
 	}
 
-	// Once a game frame (the engine's pitch is set every frame): what's going on now
+	// Once a tick (the engine's pitch is set every tick): what's going on now
 	void UpdateScene( void )
 	{
 		const GameState &state = CurrentGameState();
@@ -315,7 +314,7 @@ struct HiresAudio : public IAudio
 			scrapeFrames = ScrapeHoldTicks();
 			scrapeSide = static_cast<float>( CurrentGameState().drivers[0].edge_side );	// the track's edge, not the car's
 			break;
-		case SOUND_OFFROAD:  offRoadFrames = HOLD_FRAMES; break;	// dust: running off the track
+		case SOUND_OFFROAD:  offRoadFrames = HOLD_TICKS; break;	// dust: running off the track
 		default:
 			if (IsEngine( id ))
 				engineOn = true;
