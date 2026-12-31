@@ -1198,7 +1198,7 @@ struct GpuRenderer : public IRenderer
 	struct RoadSection
 	{
 		glm::vec3 left, right;
-		float along;			// from the start line, in units
+		float along, length;	// from the start line, and to the next section, in units
 		float line;				// where the racing line crosses it, 0 (left) to 1 (right)
 		float rubber;			// how much is laid there, 0 to 1
 	};
@@ -1232,7 +1232,8 @@ struct GpuRenderer : public IRenderer
 		{
 			size_t i = (start + k) % n;
 			road[i].along = along;
-			along += glm::distance( (road[i].left + road[i].right) * 0.5f, (road[(i + 1) % n].left + road[(i + 1) % n].right) * 0.5f );
+			road[i].length = glm::distance( (road[i].left + road[i].right) * 0.5f, (road[(i + 1) % n].left + road[(i + 1) % n].right) * 0.5f );
+			along += road[i].length;
 		}
 
 		// More rubber where the tyres work harder: in bends, and in dips, where the cars land
@@ -1258,48 +1259,65 @@ struct GpuRenderer : public IRenderer
 		for (size_t i = 0; i < n; i++)
 			road[i].rubber = 0.75f + 0.25f * std::min( 1.0f, work[i] / HARD );
 	}
+	std::vector<RoadSection> sections;		// the track's, as it is drawn now
 
 	// The track, from the game's track pieces: each piece has four corners per cross-section
 	// (0 road left, 1 road right, 2 bottom left, 3 bottom right), in the game's colours
 	void UpdateTrack( const GameState &state )
 	{
-		if (state.race.track == trackBuiltFor && state.race.super_league == trackBuiltSuperLeague)
+		// The game raises and lowers the Draw Bridge as it runs (Track.cpp, MoveDrawBridge)
+		const bool another = state.race.track != trackBuiltFor || state.race.super_league != trackBuiltSuperLeague;
+		if (!another && state.race.track != DRAW_BRIDGE)
 			return;
-		ReleaseMesh( track );
-		ReleaseMesh( trackRoad );
-		ReleaseMesh( scenery );
-		roadSurface.clear();
-		highestRoad = 0.0f;
-		trackBuiltFor = state.race.track;
-		trackBuiltSuperLeague = state.race.super_league;
 
 		long count = 0;
 		const TRACK_PIECE *pieces = TrackPieces( &count );
-		if (state.race.track < 0 || !pieces)
-			return;
-		Uint32 segments = 0;
-		for (long p = 0; p < count; p++)
-			if (pieces[p].coords)
-				segments += pieces[p].numSegments;
-		SolidVertex *vertices = new SolidVertex[segments * ROAD_VERTICES];
-		SolidVertex *out = vertices;
-
-		// Where the racing line runs and how much rubber is on it
-		std::vector<RoadSection> sections;
+		std::vector<RoadSection> road;
 		size_t afterStart = 0;
-		for (long p = 0; p < count; p++)
+		for (long p = 0; state.race.track >= 0 && pieces && p < count; p++)
 			for (long s = 0; pieces[p].coords && s < pieces[p].numSegments; s++)
 			{
 				const COORD_3D *c = pieces[p].coords + s * 4;
 				glm::vec3 at( static_cast<float>(pieces[p].x << PIECE_SHIFT), static_cast<float>(pieces[p].y << PIECE_SHIFT), static_cast<float>(pieces[p].z << PIECE_SHIFT) );
-				RoadSection section = { at + glm::vec3( c[0].x, c[0].y / 4.0f, c[0].z ), at + glm::vec3( c[1].x, c[1].y / 4.0f, c[1].z ), 0.0f, 0.5f, 0.0f };
-				sections.push_back( section );
+				RoadSection section = { at + glm::vec3( c[0].x, c[0].y / 4.0f, c[0].z ), at + glm::vec3( c[1].x, c[1].y / 4.0f, c[1].z ), 0.0f, 0.0f, 0.5f, 0.0f };
+				road.push_back( section );
 				if (p == state.race.start_piece && s == pieces[p].numSegments - 1)
-					afterStart = sections.size();
+					afterStart = road.size();
 			}
-		LayRubber( sections, sections.empty() ? 0 : afterStart % sections.size() );
+		if (another)
+		{
+			// Where the racing line runs and how much rubber is on it
+			LayRubber( road, road.empty() ? 0 : afterStart % road.size() );
+			sections = road;
+			highestRoad = 0.0f;		// kept while the bridge moves, so that the altimeter's scale stays put
+		}
+		else
+		{
+			// The same road at another height: the rubber stays where it was laid
+			bool moved = false;
+			for (size_t i = 0; i < sections.size() && i < road.size(); i++)
+			{
+				moved = moved || sections[i].left != road[i].left || sections[i].right != road[i].right;
+				sections[i].left = road[i].left;
+				sections[i].right = road[i].right;
+			}
+			if (!moved)
+				return;
+		}
+
+		ReleaseMesh( track );
+		ReleaseMesh( trackRoad );
+		if (another)
+			ReleaseMesh( scenery );
+		roadSurface.clear();
+		trackBuiltFor = state.race.track;
+		trackBuiltSuperLeague = state.race.super_league;
+		if (sections.empty())
+			return;
+		std::vector<SolidVertex> vertices( sections.size() * ROAD_VERTICES );
+		SolidVertex *out = vertices.data();
 		std::vector<RoadPlace> places;
-		places.reserve( segments * ROAD_VERTICES );
+		places.reserve( vertices.size() );
 		size_t segment = 0;
 
 		for (long p = 0; p < count; p++)
@@ -1318,7 +1336,6 @@ struct GpuRenderer : public IRenderer
 				segment++;
 				// (the width in plan: it's the same all round, where a banked road is wider along its slope)
 				float width = glm::distance( glm::vec2( from.left.x, from.left.z ), glm::vec2( from.right.x, from.right.z ) );
-				float length = glm::distance( (from.left + from.right) * 0.5f, (to.left + to.right) * 0.5f );
 				unsigned road = Asphalt( piece.roadColour[s] );
 				unsigned sides = TrackColour( piece.sidesColour );
 				SolidVertex v[8];
@@ -1353,8 +1370,8 @@ struct GpuRenderer : public IRenderer
 						for (int k = 0; k < 4; k++)
 							q[k] = Recolour( q[k], startLine ? START_LINE : ROAD_LINES[(piece.initialColour + s) & 1], PAINT_GRAIN );
 					AddQuad( out, q[0], q[1], q[2], q[3] );
-					RoadPlace at[4] = { { (a - from.line) * width, from.along, from.rubber, a }, { (a - to.line) * width, from.along + length, to.rubber, a },
-										{ (b - to.line) * width, from.along + length, to.rubber, b }, { (b - from.line) * width, from.along, from.rubber, b } };
+					RoadPlace at[4] = { { (a - from.line) * width, from.along, from.rubber, a }, { (a - to.line) * width, from.along + from.length, to.rubber, a },
+										{ (b - to.line) * width, from.along + from.length, to.rubber, b }, { (b - from.line) * width, from.along, from.rubber, b } };
 					const RoadPlace corners[6] = { at[0], at[1], at[2], at[0], at[2], at[3] };		// AddQuad's order
 					places.insert( places.end(), corners, corners + 6 );
 				}
@@ -1362,12 +1379,13 @@ struct GpuRenderer : public IRenderer
 						 Recolour( v[6], sides, SIDE_GRAIN ), Recolour( v[4], sides, SIDE_GRAIN ) );
 				AddQuad( out, Recolour( v[5], sides, SIDE_GRAIN ), Recolour( v[7], sides, SIDE_GRAIN ),
 						 Recolour( v[3], sides, SIDE_GRAIN ), Recolour( v[1], sides, SIDE_GRAIN ) );
-				places.resize( static_cast<size_t>(out - vertices) );		// the sides: no rubber
+				places.resize( static_cast<size_t>(out - vertices.data()) );		// the sides: no rubber
 			}
 		}
-		track = UploadMesh( vertices, static_cast<Uint32>(out - vertices) );
+		track = UploadMesh( vertices.data(), static_cast<Uint32>(out - vertices.data()) );
 		trackRoad = UploadVertices( places.data(), static_cast<Uint32>(places.size()), sizeof(RoadPlace) );
-		delete[] vertices;
+		if (!another)
+			return;
 
 		// The countryside, clear of the track's road edges, the same each time for each track
 		std::vector<glm::vec2> outline;
