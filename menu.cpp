@@ -68,6 +68,7 @@ static const struct
 	{L"Smooth drawing", SETTING_SMOOTH},
 	{L"Damage wrecks the car", SETTING_WRECK},
 	{L"Crane", SETTING_CRANE},
+	{L"Track map", SETTING_MAP},
 	{L"Scenery", SETTING_SCENERY},
 	{L"Sounds", SETTING_SOUNDS},
 	{L"Sound volume", SETTING_VOLUME},

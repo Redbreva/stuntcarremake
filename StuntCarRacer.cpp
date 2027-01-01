@@ -41,6 +41,7 @@
 #include "version.h"
 #include "menu.h"
 #include "render/smooth.h"
+#include "render/trackmap.h"
 #include "platform/gamepad.h"
 #ifdef linux
 #include "audio/IAudio.h"
@@ -121,6 +122,7 @@ static void ChooseAudio( bool hires );
 static bool bReversePressed = FALSE;	// R key pressed (SDL) or chosen from a menu, remembered until the next game step
 
 bool bShowStats = FALSE;
+bool bTrackMap = FALSE;			// --map, or on the settings page
 bool bNewGame = FALSE;
 bool bPaused = FALSE;
 bool bPlayerPaused = FALSE;
@@ -690,6 +692,11 @@ HRESULT CALLBACK OnResetDevice( IDirect3DDevice9 *pd3dDevice,
 		OutputDebugStringW(L"ERROR: Failed to create cockpit vertex buffer\n");
 		return hr;
 	}
+	if ((hr = CreateTrackMapVertexBuffer(pd3dDevice)) != S_OK)
+	{
+		OutputDebugStringW(L"ERROR: Failed to create track map vertex buffer\n");
+		return hr;
+	}
 
 	// Set the projection transform (view and world are updated per frame)
     D3DXMATRIX matProj;
@@ -767,6 +774,8 @@ void CreateBuffers(IDirect3DDevice9 *pd3dDevice)
 		printf("Error creating CarVertexBuffer\n");
 	if (CreateCockpitVertexBuffer(pd3dDevice) != S_OK)
 		printf("Error creating CarVertexBuffer\n");
+	if (CreateTrackMapVertexBuffer(pd3dDevice) != S_OK)
+		printf("Error creating TrackMapVertexBuffer\n");
 
 }
 #endif	//!linux
@@ -1422,6 +1431,7 @@ long GetGameSetting( SettingType setting )
 #endif
 		case SETTING_WRECK:		return bWreckEndsRace;
 		case SETTING_CRANE:		return bCrane;
+		case SETTING_MAP:		return bTrackMap;
 		case SETTING_SCENERY:	return GetSceneryType();
 #ifdef USE_HIRES_AUDIO
 		case SETTING_SOUNDS:	return bHiresSounds;
@@ -1439,6 +1449,7 @@ static void UseSetting( SettingType setting, long value )
 #endif
 		case SETTING_WRECK:		bWreckEndsRace = (value != 0); break;
 		case SETTING_CRANE:		bCrane = (value != 0); break;
+		case SETTING_MAP:		bTrackMap = (value != 0); break;
 		case SETTING_SCENERY:	SetSceneryType(value); break;
 #ifdef linux
 		case SETTING_VOLUME:	sound_set_level(value); break;
@@ -2132,6 +2143,15 @@ HRESULT hr;
 				// draw cockpit...
 				DrawCockpit(pd3dDevice);
 				}
+
+				if (bTrackMap)
+				{
+					// The cars are where the last game step left them, which is close enough on a map
+					const float units = 1 << LOG_PRECISION;
+					const MapCar cars[] = {	{ opponent_x/units, opponent_z/units, MAP_OPPONENT_COLOUR },
+											{ player1_x/units, player1_z/units, MAP_PLAYER_COLOUR } };
+					DrawTrackMap( pd3dDevice, cars, 2 );
+				}
 				break;
 			}
 
@@ -2376,6 +2396,7 @@ void CALLBACK OnLostDevice( void *pUserContext )
 	FreeShadowVertexBuffer();
 	FreeCarVertexBuffer();
 	FreeCockpitVertexBuffer();
+	FreeTrackMapVertexBuffer();
 
 	if (g_pAtlas) g_pAtlas->Release(), g_pAtlas = NULL;
 }
@@ -2396,6 +2417,7 @@ void CALLBACK OnDestroyDevice( void *pUserContext )
 	FreeShadowVertexBuffer();
 	FreeCarVertexBuffer();
 	FreeCockpitVertexBuffer();
+	FreeTrackMapVertexBuffer();
 }
 
 
@@ -2973,6 +2995,8 @@ int main(int argc, const char** argv)
 			bWreckEndsRace = true;
 		else if(!strcmp(argv[i], "--crane"))
 			bCrane = true;
+		else if(!strcmp(argv[i], "--map"))
+			bTrackMap = true;
 #ifdef USE_HIRES_AUDIO
 		else if(!strcmp(argv[i], "--audio=hires"))
 			bHiresSounds = true;
@@ -3047,6 +3071,7 @@ int main(int argc, const char** argv)
 		printf("\t--smooth\t\tDraw smoothly between physics steps (SDL2)\n");
 		printf("\t--wreck\t\t\tToo much damage wrecks the car and loses the race\n");
 		printf("\t--crane\t\t\tA crane puts the car on the track\n");
+		printf("\t--map\t\t\tShow a map of the track while racing\n");
 #ifdef USE_HIRES_AUDIO
 		printf("\t--audio=classic|hires\tThe original sounds, or new ones made while playing\n");
 #endif
