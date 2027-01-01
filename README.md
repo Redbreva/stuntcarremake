@@ -167,6 +167,8 @@ Buttons are named Xbox style, with the PlayStation names in brackets.
 - In the menus: D-pad or left stick to move, A (Cross) to choose,
   B (Circle) to go back
 - Start (Options) to pause and resume, Back (Share or Create) for the track menu
+- For testing (SDL2 and SDL 3 builds): press the right stick (R3) for the frame rate, and while racing the left
+  and right shoulder (L1, R1) make the game slower and faster
 
 On Pandora:
 

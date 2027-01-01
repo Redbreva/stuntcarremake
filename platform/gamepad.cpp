@@ -91,6 +91,21 @@ static void MenuButton( int button, GameModeType gameMode, bool paused )
 	case SDL_CONTROLLER_BUTTON_BACK:
 		PressKey( SDLK_m );
 		break;
+
+	// The testing keys, for a console or a Mac with only a pad: F5, and F10 and F9 in a race
+	case SDL_CONTROLLER_BUTTON_RIGHTSTICK:
+		PressKey( SDLK_F5 );
+		break;
+
+	case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+		if( gameMode == GAME_IN_PROGRESS )
+			PressKey( SDLK_F10 );
+		break;
+
+	case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+		if( gameMode == GAME_IN_PROGRESS )
+			PressKey( SDLK_F9 );
+		break;
 	}
 }
 
