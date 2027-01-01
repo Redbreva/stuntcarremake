@@ -119,6 +119,8 @@ void PlatformCreateWindow( const char *title, const WindowOptions &options, int 
 		glWindow = SDL_CreateWindow( "OpenGL", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN );
 		if( glWindow == NULL ) {
 			SDL_GL_SetAttribute( SDL_GL_DEPTH_SIZE, 16 );
+			SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 0 );
+			SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 0 );
 			glWindow = SDL_CreateWindow( "OpenGL", 16, 16, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN );
 		}
 		if( glWindow == NULL ) {

@@ -22,11 +22,16 @@ static void UpdateDisplayText( void )
 {
 #ifdef USE_SDL2
 	const char *name = PlatformDisplayName();
+	wchar_t wideName[100];
+	size_t i = 0;
+	for (; name && name[i] && i + 1 < sizeof(wideName)/sizeof(wideName[0]); i++)
+		wideName[i] = (name[i] > 0) ? name[i] : L'?';	// plain ASCII only
+	wideName[i] = 0;
 	int hz = static_cast<int>(1000.0 / PlatformRefreshPeriod() + 0.5);
 	int interval = PlatformGetSwapInterval();
 	const wchar_t *sync = (interval == 0) ? L"off" : (interval < 0) ? L"adaptive" : L"on";
-	swprintf( displayText, sizeof(displayText)/sizeof(displayText[0]), L"%s: %d Hz, vsync %ls",
-		name ? name : "Display", hz, sync );
+	swprintf( displayText, sizeof(displayText)/sizeof(displayText[0]), L"%ls: %d Hz, vsync %ls",
+		i ? wideName : L"Display", hz, sync );
 #endif
 }
 

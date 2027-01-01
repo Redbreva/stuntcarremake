@@ -29,11 +29,9 @@ IRenderer *CreateRenderer( const char *name )
 		return CreateClassicRenderer( false );	// always with OpenGL
 	if (!strcmp( name, "stub" ))
 		return CreateHiResRenderer();			// the OpenGL stand-in (render/hires_renderer.cpp)
-	if (!strcmp( name, "hires" ))
 #ifdef USE_GPU
+	if (!strcmp( name, "hires" ))
 		return CreateGpuRenderer();				// SDL 3's GPU API (render/gpu/)
-#else
-		return CreateHiResRenderer();			// no GPU renderer in this build: the stand-in
 #endif
 	return NULL;
 }

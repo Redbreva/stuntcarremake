@@ -11,7 +11,7 @@ either SDL2 or the older SDL 1.2. The web build always uses SDL2, and so does th
 macOS build unless it is built with SDL 3 (see Building).
 Linux uses SDL 1.2 unless it is built with `-DSTUNT_SDL2=ON` (see Building).
 This README calls the builds that use SDL2 "SDL2 builds". Builds with SDL 3 can do
-the same.
+the same, and also have the hi-res picture (see "Hi-res version").
 
 | | Windows | macOS | Linux, SDL2 | Linux, SDL 1.2 | Web |
 | --- | --- | --- | --- | --- | --- |
@@ -44,6 +44,7 @@ Useful options:
 - `STUNT_SDL2=ON` uses SDL2 instead of SDL 1.2 (default: SDL 1.2)
 - `STUNT_SDL3=ON` uses SDL 3 and SDL3_ttf instead (`libsdl3-dev` and
   `libsdl3-ttf-dev` on Debian and Ubuntu)
+- `STUNT_GPU=OFF` leaves the hi-res picture out of an SDL 3 build
 - `STUNT_GLES=ON` uses OpenGL ES instead of desktop OpenGL
 - `STUNT_32BIT=ON` builds a 32-bit executable
 - `-DCMAKE_BUILD_TYPE=Debug|Release|Profile` selects the build configuration
@@ -66,6 +67,12 @@ libraries to run. It uses SDL2; for SDL 3, `brew install sdl3 sdl3_ttf` and add
 `-DSTUNT_SDL3=ON`. Tested on Apple Silicon.
 
 Cmd+Return switches full screen on and off.
+
+### Shaders
+
+Only needed after changing a file in `shaders/`, which the hi-res picture uses:
+`tools/build_shaders.sh` compiles them into `render/gpu/shaders_generated.h`. It
+needs glslang, spirv-cross and xxd.
 
 ### Windows (Visual Studio)
 
@@ -130,6 +137,7 @@ On Windows, macOS, Linux and the web:
 - M goes back to the track menu
 - Esc opens the paused menu
 - I switches smooth drawing on and off (macOS and Linux SDL2 builds, see below)
+- F5 shows the frame rate
 - Cmd+Return switches full screen on and off (macOS)
 - F4 changes the scenery on the horizon (classic picture only)
 - F9 and F10 make the game faster and slower, until you quit. In the hi-res cockpit
@@ -184,7 +192,9 @@ builds have for now. There is a [longer version at full size](https://youtu.be/P
 An optional renderer with detailed cars, a 3D cockpit, scenery and shadows, and
 sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
-the Windows or web builds. F5 shows the frame rate.
+the Windows or web builds. During a race it always draws at the screen's refresh
+rate, as smooth drawing does, and it has only one scenery, so I, F4 and those two
+settings are not used.
 
 It also draws:
 

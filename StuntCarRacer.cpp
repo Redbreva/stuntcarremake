@@ -2537,6 +2537,9 @@ INT WINAPI WinMain( HINSTANCE, HINSTANCE, LPSTR, int )
 #else
 
 #include "render/IRenderer.h"
+#ifdef USE_GPU
+#include "render/gpu/gpu_device.h"
+#endif
 #include "audio/IAudio.h"
 
 void OnWindowResized( int width, int height );
@@ -2651,6 +2654,9 @@ void GameKeyDown( UINT key, bool repeat, bool alt )
 
 #ifdef SMOOTH_DRAWING
 	case SDLK_i:
+#ifdef USE_GPU
+		if (hiResShown) break;	// it is always smooth
+#endif
 		ChangeGameSetting(SETTING_SMOOTH, !bSmoothDrawing);
 		smoothLabelEndTime = DXUTGetTime() + 2.0;
 		break;
@@ -3238,6 +3244,17 @@ int main(int argc, const char** argv)
 		exit(0);
 	}
 
+	if (!strcmp(rendererName, "hires")) {
+#ifdef USE_GPU
+		if (!GpuAvailable()) {
+			printf("No GPU driver for the hi-res picture (Metal or Vulkan), using the classic one\n");
+			rendererName = "classic";
+		}
+#else
+		printf("This build doesn't have the hi-res picture (it needs SDL 3), using the classic one\n");
+		rendererName = "classic";
+#endif
+	}
 #ifdef USE_GPU
 	if (headless && !strcmp(rendererName, "classic"))
 		rendererName = "classic-gl";	// nothing is drawn, so don't ask for a GPU

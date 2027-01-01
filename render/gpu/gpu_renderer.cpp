@@ -680,7 +680,8 @@ struct GpuRenderer : public IRenderer
 				break;
 			}
 		SDL_GPUTextureFormat colourFormat = SDL_GetGPUSwapchainTextureFormat( device, window );
-		if (SDL_GPUTextureSupportsSampleCount( device, colourFormat, SDL_GPU_SAMPLECOUNT_4 ) &&
+		if (GL_MSAA &&		// not --nomsaa (platform/window.h)
+			SDL_GPUTextureSupportsSampleCount( device, colourFormat, SDL_GPU_SAMPLECOUNT_4 ) &&
 			SDL_GPUTextureSupportsSampleCount( device, depthFormat, SDL_GPU_SAMPLECOUNT_4 ))
 			sampleCount = SDL_GPU_SAMPLECOUNT_4;
 	}
