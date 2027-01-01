@@ -17,13 +17,6 @@
 #include "../Car_Behaviour.cpp"
 #undef rand
 
-// The steering the car is using: -15 left, 15 right, 0 straight; 0 too when the wheels are off
-// the road or on the chains, where the game ignores it (left_right_value, set in CarControl)
-long PlayerSteering( void )
-{
-	return left_right_value;
-}
-
 // For the hi-res picture: how far each of the car's three wheel points (front left, front right and
 // the rear, between the back wheels) is below the road, as the physics finds it (road height less
 // the wheel's height, 16 to a drawing unit; below 0 above the road). The road pushes back on them:
@@ -40,11 +33,6 @@ void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken )
 	depth[1] = front_right_road_height - front_right_actual_height - raised;
 	depth[2] = rear_road_height - rear_actual_height - raised;
 	*broken = WRECKED;
-}
-
-bool PlayerOnChains( void )
-{
-	return on_chains != 0;
 }
 
 // The variables checked by reference/fidelity-check/shim.c, in the same order

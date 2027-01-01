@@ -41,7 +41,7 @@ FRONT = {
 }
 
 
-# The mouth of the nose cone, after the 1967 Lotus 49: the outside of its lip
+# The mouth of the nose cone: the outside of its lip
 NOSE = {
     "front": 174.0,     # where the lip starts, along the car
     "half_width": 17.5,

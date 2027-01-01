@@ -1,4 +1,4 @@
-"""Verify cockpit.glb against blender-models-plan.md and StuntCarRacer shader contracts."""
+"""Verify cockpit.glb against StuntCarRacer shader contracts."""
 
 import json
 import math

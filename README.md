@@ -202,8 +202,21 @@ It also draws:
   runs off the track, in 3D, from the car that makes them (the classic picture has them
   too, as the Amiga drew them);
 - each wheel resting on the road as the suspension moves, with a soft shadow under the car;
-- in the cockpit, a rev counter and an altimeter (the tyres' height above the ground)
-  beside the speed display.
+- lap times, the revs, the game speed and the height above the ground on the cockpit's
+  dashboard.
+
+On the dashboard, from the left:
+
+- the time of this lap and, below it, your last one
+- the engine's revs
+- the lap, the boost that is left, and how far ahead or behind the opponent is; then the speed
+- how fast the game runs (F9 and F10): straight up is normal
+- the height above the ground, with red for higher than the track's highest road
+
+The lights above it show the damage: a row for the crack in the frame, and one for the holes.
+
+The car and the cockpit are in `Models/`, with the Blender files they are made from
+(see [Models/README.md](Models/README.md)).
 
 In these builds the menus are panels with the keys on them, over the hi-res and
 the classic picture. With a gamepad connected they show its buttons, with the

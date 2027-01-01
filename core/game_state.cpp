@@ -30,9 +30,7 @@ extern long lapNumber[NUM_CARS];
 extern long opponentsID, opponents_current_piece;
 extern bool opponent_behind_player;
 extern long player_z_speed, touching_road;	// Car_Behaviour.cpp
-long PlayerSteering( void );		// core/car_behaviour_unit.cpp
-bool PlayerOnChains( void );
-void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken );
+void PlayerWheelDepths( long drawn_y, long depth[3], bool *broken );	// core/car_behaviour_unit.cpp
 extern bool bCrane, drop_start_done;	// Car_Behaviour.cpp
 
 // Lap times, kept as the game steps (RecordGameStep): a clock that runs while racing and not paused
