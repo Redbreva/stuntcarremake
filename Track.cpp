@@ -2515,7 +2515,7 @@ static long draw_bridge_y_list[NUM_DRAW_BRIDGE_Y_VALUES];
 
 extern long opponents_current_piece;	// use as opponents_road_section
 
-extern unsigned char opponents_speed_values[NUM_TRACKS][MAX_PIECES_PER_TRACK];
+extern unsigned char opponents_speed_values[MAX_PIECES_PER_TRACK];
 
 //TODO: what are those value in SuperLeague mode? Seems to be the same, but need more checks
 // Opponent's speed values for driving up the Draw Bridge (one value for each height)
@@ -2563,8 +2563,8 @@ not_on_draw_bridge:	// neither player or opponent are on Draw Bridge section
 	if (height < 0) height = abs(height) - 1;
 
 	// Set opponent's required speed values for driving up the Draw Bridge
-	opponents_speed_values[DRAW_BRIDGE][51] = TAB5a996[height];
-	opponents_speed_values[DRAW_BRIDGE][52] = TAB5a996[height];
+	opponents_speed_values[51] = TAB5a996[height];
+	opponents_speed_values[52] = TAB5a996[height];
 
 	// populate y value array for current height
 	y = yinc = (height + 4) << 5;
@@ -2605,7 +2605,7 @@ set_opponent_approach_speed:
 	for (i = 0; i < 3; i++)
 	{
 		speed += TAB5a9a6[idx];
-		opponents_speed_values[DRAW_BRIDGE][48+i] = (unsigned char)speed;
+		opponents_speed_values[48+i] = (unsigned char)speed;
 	}
 	return;
 }
