@@ -75,6 +75,7 @@ struct DriverView
 	long steering;						// left_right_value: -15 left, 15 right, 0 straight or off the road
 	long left_wheel_angle, right_wheel_angle;
 	long front_left_below_road, front_right_below_road;	// for the cockpit wheels
+	long chains;						// how far down the cockpit the crane's chains reach (CraneChainsBottom)
 	long segment;						// track segment the car is on
 	long rival_distance;				// as on the dashboard (CalculateOpponentsDistance)
 	bool rival_behind;					// the rival is behind

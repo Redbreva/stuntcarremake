@@ -1413,13 +1413,15 @@ bool IsSettingUsed( SettingType setting )
 	if (setting == SETTING_SMOOTH) return false;
 #endif
 #ifdef USE_GPU
-	if (setting == SETTING_PICTURE) return canSwitchRenderer;
-	if (setting == SETTING_HIRES_PICTURE_SOUNDS) return canSwitchSounds && GetGameSetting(SETTING_PICTURE);
-	if (setting == SETTING_CLASSIC_PICTURE_SOUNDS) return canSwitchSounds && !GetGameSetting(SETTING_PICTURE);
+	if (setting == SETTING_RENDERER) return canSwitchRenderer;
+	if (setting == SETTING_MODELS) return GetGameSetting(SETTING_RENDERER) != 0;
+	if (setting == SETTING_HIRES_PICTURE_SOUNDS) return canSwitchSounds && GetGameSetting(SETTING_RENDERER);
+	if (setting == SETTING_CLASSIC_PICTURE_SOUNDS) return canSwitchSounds && !GetGameSetting(SETTING_RENDERER);
 	// the hi-res picture is always smooth, and has only one countryside for each track
-	if ((setting == SETTING_SMOOTH) || (setting == SETTING_SCENERY)) return (GetGameSetting(SETTING_PICTURE) == 0);
+	if ((setting == SETTING_SMOOTH) || (setting == SETTING_SCENERY)) return (GetGameSetting(SETTING_RENDERER) == 0);
 #else
-	if ((setting == SETTING_PICTURE) || (setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS)) return false;
+	if ((setting == SETTING_RENDERER) || (setting == SETTING_MODELS) || (setting == SETTING_HIRES_PICTURE_SOUNDS) ||
+		(setting == SETTING_CLASSIC_PICTURE_SOUNDS)) return false;
 #endif
 #ifndef linux
 	if (setting == SETTING_VOLUME) return false;
@@ -1443,7 +1445,7 @@ long GetGameSetting( SettingType setting )
 		case SETTING_CRANE:		return bCrane;
 		case SETTING_SCENERY:	return GetSceneryType();
 #ifdef USE_GPU
-		case SETTING_PICTURE:	return hiResShown != switchRenderer;
+		case SETTING_RENDERER:	return hiResShown != switchRenderer;
 		case SETTING_HIRES_PICTURE_SOUNDS:		return hiResSounds[1];
 		case SETTING_CLASSIC_PICTURE_SOUNDS:	return hiResSounds[0];
 #endif
@@ -1457,7 +1459,7 @@ long GetGameSetting( SettingType setting )
 #ifdef USE_GPU
 static void HearPictureSounds( void )
 	{
-	HearHiResAudio( hiResSounds[GetGameSetting(SETTING_PICTURE)] );
+	HearHiResAudio( hiResSounds[GetGameSetting(SETTING_RENDERER)] );
 	}
 #endif
 
@@ -1476,7 +1478,7 @@ static void UseSetting( SettingType setting, long value )
 #endif
 		case SETTING_SUPER_LEAGUE:	bSuperLeague = (value != 0); break;
 #ifdef USE_GPU
-		case SETTING_PICTURE:	switchRenderer = ((value != 0) != hiResShown); HearPictureSounds(); break;
+		case SETTING_RENDERER:	switchRenderer = ((value != 0) != hiResShown); HearPictureSounds(); break;
 		case SETTING_HIRES_PICTURE_SOUNDS:		hiResSounds[1] = (value != 0); HearPictureSounds(); break;
 		case SETTING_CLASSIC_PICTURE_SOUNDS:	hiResSounds[0] = (value != 0); HearPictureSounds(); break;
 #endif
@@ -1502,7 +1504,7 @@ static void UseSavedSettings( void )
 	{
 	LoadSettings();
 	for (long i = 0; i < NUM_SETTINGS; i++)
-		if ((i != SETTING_VOLUME) && (i != SETTING_SOUNDS) && (i != SETTING_PICTURE) && (i != SETTING_HIRES_PICTURE_SOUNDS) &&
+		if ((i != SETTING_VOLUME) && (i != SETTING_SOUNDS) && (i != SETTING_RENDERER) && (i != SETTING_HIRES_PICTURE_SOUNDS) &&
 			(i != SETTING_CLASSIC_PICTURE_SOUNDS)) UseSetting((SettingType)i, GetSetting((SettingType)i));
 	}
 
@@ -2636,9 +2638,9 @@ void GameKeyDown( UINT key, bool repeat, bool alt )
 		if (!repeat && canSwitchRenderer)
 		{
 			// the sounds go with the picture
-			long hires = !GetGameSetting(SETTING_PICTURE);
-			SetSetting(SETTING_PICTURE, hires);
-			UseSetting(SETTING_PICTURE, hires);
+			long hires = !GetGameSetting(SETTING_RENDERER);
+			SetSetting(SETTING_RENDERER, hires);
+			UseSetting(SETTING_RENDERER, hires);
 		}
 		break;
 #endif
@@ -3107,10 +3109,10 @@ int main(int argc, const char** argv)
 #endif
 #ifdef USE_GPU
 #ifdef STUNT_DEFAULT_RENDERER
-	SetNormalSetting(SETTING_PICTURE, !strcmp(STUNT_DEFAULT_RENDERER, "hires"));
+	SetNormalSetting(SETTING_RENDERER, !strcmp(STUNT_DEFAULT_RENDERER, "hires"));
 #endif
 #ifdef STUNT_DEFAULT_AUDIO
-	SetNormalSetting(GetSetting(SETTING_PICTURE) ? SETTING_HIRES_PICTURE_SOUNDS : SETTING_CLASSIC_PICTURE_SOUNDS, !strcmp(STUNT_DEFAULT_AUDIO, "hires"));
+	SetNormalSetting(GetSetting(SETTING_RENDERER) ? SETTING_HIRES_PICTURE_SOUNDS : SETTING_CLASSIC_PICTURE_SOUNDS, !strcmp(STUNT_DEFAULT_AUDIO, "hires"));
 #endif
 #endif
 	if (!recorded)
@@ -3132,7 +3134,7 @@ int main(int argc, const char** argv)
 	const char *rendererName = "classic";
 #endif
 #ifdef USE_GPU
-	rendererName = GetSetting(SETTING_PICTURE) ? "hires" : "classic";
+	rendererName = GetSetting(SETTING_RENDERER) ? "hires" : "classic";
 #endif
 	const char *audioName = NULL;
 	bool modelViewer = false;

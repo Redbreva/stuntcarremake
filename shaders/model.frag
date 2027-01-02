@@ -357,9 +357,6 @@ void main()
 					 + Detail(q, 1.0 / 14.0, footprint) * 0.15;
 		base *= 0.55 + 0.9 * clumps;
 		height = (clumps - 0.5) * 60.0;
-		metal = 0.0;
-		rough = 0.85;
-		coat = 0.0;
 	}
 
 	n = Bumped(n, inWorld, height);

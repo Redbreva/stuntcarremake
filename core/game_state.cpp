@@ -70,6 +70,7 @@ const GameState &CurrentGameState( void )
 	driver.right_wheel_angle = rightwheel_angle;
 	driver.front_left_below_road = front_left_amount_below_road;
 	driver.front_right_below_road = front_right_amount_below_road;
+	driver.chains = CraneChainsBottom();
 	driver.segment = player_current_segment;
 	driver.rival_distance = CalculateOpponentsDistance();
 	driver.rival_behind = opponent_behind_player;

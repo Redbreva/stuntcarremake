@@ -193,8 +193,8 @@ An optional renderer with detailed cars, a 3D cockpit, scenery and shadows, and
 sounds made in code. The physics, the tracks and the opponents are the same. It
 needs an SDL 3 build and a GPU with Vulkan (Linux) or Metal (macOS); it isn't in
 the Windows or web builds. During a race it always draws at the screen's refresh
-rate, as smooth drawing does, and it has only one scenery, so I, F4 and those two
-settings are not used.
+rate, as smooth drawing does, and each track has its own scenery, so I, F4 and the
+"Smooth drawing" and "Scenery" settings are not used.
 
 It also draws:
 
@@ -238,7 +238,9 @@ open build/StuntCarRacer.app --args --renderer=hires --audio=hires
 ```
 
 Without those two options the game looks and sounds as it always has, until you
-choose the hi-res picture or sounds on the settings page, which are then saved.
+choose the hi-res picture ("Renderer") or sounds on the settings page, which are then
+saved. "Hi-res models" there turns the detailed cars and the 3D cockpit off and on. The
+command line comes first, over the saved settings.
 
 F12 changes between the classic and the hi-res picture at any time, also during
 a race. Each picture has its own sounds: hi-res with the hi-res one and classic with

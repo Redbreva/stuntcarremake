@@ -77,7 +77,8 @@ static const struct
 	const WCHAR *text;
 	SettingType setting;
 	} SettingRows[] = {
-	{L"Picture", SETTING_PICTURE},
+	{L"Renderer", SETTING_RENDERER},
+	{L"Hi-res models", SETTING_MODELS},			// only with the hi-res one
 	{L"Smooth drawing", SETTING_SMOOTH},
 	{L"Damage wrecks the car", SETTING_WRECK},
 	{L"Crane", SETTING_CRANE},
@@ -238,7 +239,7 @@ void GetMenuRowParts (long row, MenuRowParts *parts)
 	if (setting == NUM_SETTINGS)
 		return;
 	const long value = GetGameSetting(setting);
-	if ((setting == SETTING_PICTURE) || (setting == SETTING_SOUNDS) ||
+	if ((setting == SETTING_RENDERER) || (setting == SETTING_SOUNDS) ||
 		(setting == SETTING_HIRES_PICTURE_SOUNDS) || (setting == SETTING_CLASSIC_PICTURE_SOUNDS))
 		StringCchPrintf( parts->value, MAX_MENU_VALUE, L"%ls", value ? L"Hi-res" : L"Classic" );
 	else if (GetSettingMaximum(setting) == 1)
