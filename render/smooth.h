@@ -20,6 +20,8 @@ struct SmoothObject
 struct SmoothScene
 {
 	SmoothObject camera, player, opponent;
+	bool lookAt;						// track menu and preview: the camera looks at this point
+	double target_x, target_y, target_z;
 	long numShadowVertices;
 	D3DXVECTOR3 shadow[MAX_SHADOW_VERTICES];
 };
@@ -35,7 +37,7 @@ extern void SmoothStep( const SmoothScene *scene, bool cut );
 // Returns false if the game's own positions should be drawn instead
 extern bool SmoothGetScene( SmoothScene *scene, double amount );
 
-extern void SmoothViewMatrix( D3DXMATRIX *pOut, const SmoothObject *camera );
+extern void SmoothViewMatrix( D3DXMATRIX *pOut, const SmoothScene *scene );
 extern void SmoothCarMatrix( D3DXMATRIX *pOut, const SmoothObject *car );
 
 #endif	/* _SMOOTH */

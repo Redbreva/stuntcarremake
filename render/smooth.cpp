@@ -11,7 +11,7 @@
 
 static SmoothScene previous, latest;
 static long stepsStored = 0;		// 0 to 2
-static bool cutCar = false, cutOpponent = false;
+static bool cutCar = false, cutOpponent = false, cutCamera = false;
 
 
 // Difference between two angles, the short way round
@@ -64,6 +64,7 @@ void SmoothStep( const SmoothScene *scene, bool cut )
 
 	cutCar = cut || IsCut( previous.player, latest.player );
 	cutOpponent = IsCut( previous.opponent, latest.opponent );
+	cutCamera = latest.lookAt ? cutOpponent : cutCar;	// the preview's camera follows the opponent
 }
 
 
@@ -77,8 +78,13 @@ bool SmoothGetScene( SmoothScene *scene, double amount )
 
 	double carAmount = cutCar ? 1.0 : amount;
 	double opponentAmount = cutOpponent ? 1.0 : amount;
+	double cameraAmount = cutCamera ? 1.0 : amount;
 
-	scene->camera = Between( previous.camera, latest.camera, carAmount );
+	scene->camera = Between( previous.camera, latest.camera, cameraAmount );
+	scene->lookAt = latest.lookAt;
+	scene->target_x = latest.target_x - (latest.target_x - previous.target_x) * (1.0 - cameraAmount);
+	scene->target_y = latest.target_y - (latest.target_y - previous.target_y) * (1.0 - cameraAmount);
+	scene->target_z = latest.target_z - (latest.target_z - previous.target_z) * (1.0 - cameraAmount);
 	scene->player = Between( previous.player, latest.player, carAmount );
 	scene->opponent = Between( previous.opponent, latest.opponent, opponentAmount );
 
@@ -100,9 +106,20 @@ bool SmoothGetScene( SmoothScene *scene, double amount )
 
 
 // Same steps as the view matrix in OnFrameMove
-void SmoothViewMatrix( D3DXMATRIX *pOut, const SmoothObject *camera )
+void SmoothViewMatrix( D3DXMATRIX *pOut, const SmoothScene *scene )
 {
 	D3DXMATRIX matRot, matTemp, matTrans;
+	const SmoothObject *camera = &scene->camera;
+
+	if (scene->lookAt)
+	{
+		D3DXVECTOR3 eye( static_cast<float>(camera->x), static_cast<float>(camera->y), static_cast<float>(camera->z) );
+		D3DXVECTOR3 target( static_cast<float>(scene->target_x), static_cast<float>(scene->target_y), static_cast<float>(scene->target_z) );
+		D3DXVECTOR3 up( 0.0f, 1.0f, 0.0f );
+		D3DXMatrixLookAtLH( pOut, &eye, &target, &up );
+		return;
+	}
+
 	float xa = static_cast<float>(-camera->x_angle);
 	float ya = static_cast<float>(-camera->y_angle);
 	float za = static_cast<float>(-camera->z_angle);

@@ -39,11 +39,22 @@ Pose Between( const Pose &from, const Pose &to, float amount )
 }
 
 // The track menu and preview look at a point (D3DXMatrixLookAtLH is glm::lookAt in dx_linux)
-static glm::mat4 LookAtMatrix( const CameraView &camera )
+static glm::vec3 LookFrom( const CameraView &camera )
 {
-	return glm::lookAt( glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) ),
-						glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) ),
-						glm::vec3( 0, 1, 0 ) );
+	return glm::vec3( static_cast<float>(camera.x), static_cast<float>(-camera.y >> LOG_PRECISION_BITS), static_cast<float>(camera.z) );
+}
+
+static glm::vec3 LookTo( const CameraView &camera )
+{
+	return glm::vec3( static_cast<float>(camera.target_x), static_cast<float>(camera.target_y), static_cast<float>(camera.target_z) );
+}
+
+// amount: 0 at from, 1 at to, as Between
+static glm::mat4 LookAtMatrix( const CameraView &from, const CameraView &to, float amount )
+{
+	const float back = 1.0f - amount;
+	return glm::lookAt( LookFrom( to ) - (LookFrom( to ) - LookFrom( from )) * back,
+						LookTo( to ) - (LookTo( to ) - LookTo( from )) * back, glm::vec3( 0, 1, 0 ) );
 }
 
 // The classic view (OnFrameMove): move to the viewpoint, then turn. Its last step,
@@ -70,17 +81,23 @@ ScenePoses PosesFor( const GameState &state, double fraction, int view )
 	s.car_count = state.car_count;
 	for (int c = 0; c < state.car_count; c++)
 		s.cars[c] = CarPose( state.cars[c] );
+	CameraView from = v.camera, to = v.camera;
+	float cameraAmount = 1.0f;
 	const GameSteps &steps = RecentGameSteps();
-	if (s.racing && steps.known && fraction < 1.0)
+	// (the steps are from another screen if this one was chosen since)
+	if (steps.known && fraction < 1.0 && GameScreen( steps.latest.race.mode ) == GameScreen( state.race.mode ))
 	{
 		float amount = static_cast<float>(fraction < 0.0 ? 0.0 : fraction);
-		s.camera = Between( CameraPose( steps.previous.views[view].camera ), CameraPose( steps.latest.views[view].camera ),
-							steps.cut[v.car] ? 1.0f : amount );
+		const int followed = s.racing ? v.car : state.drivers[v.driver].rival;		// the preview's camera follows the opponent
+		from = steps.previous.views[view].camera;
+		to = steps.latest.views[view].camera;
+		cameraAmount = (followed >= 0 && steps.cut[followed]) ? 1.0f : amount;
+		s.camera = Between( CameraPose( from ), CameraPose( to ), cameraAmount );
 		for (int c = 0; c < state.car_count; c++)
 			s.cars[c] = Between( CarPose( steps.previous.cars[c] ), CarPose( steps.latest.cars[c] ), steps.cut[c] ? 1.0f : amount );
 	}
 
-	s.view = s.racing ? ViewMatrix( s.camera ) : LookAtMatrix( v.camera );
+	s.view = s.racing ? ViewMatrix( s.camera ) : LookAtMatrix( from, to, cameraAmount );
 	return s;
 }
 

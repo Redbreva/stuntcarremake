@@ -186,8 +186,8 @@ The macOS and Linux SDL2 builds can draw at the screen's refresh rate instead
 of at each physics step. Each picture is drawn part way between the last two
 physics steps, so the picture is about one step (roughly 120 ms) behind the
 game. The physics and the 50 Hz game tick are not changed. It is off by
-default: switch it on on the settings page, start the game with `--smooth`, or press I
-while playing.
+default: switch it on on the settings page, start the game with `--smooth`, or press I.
+The track menu and preview are drawn the same way.
 
 ## Hi-res picture
 
@@ -210,10 +210,9 @@ It can also be chosen with "Renderer" on the settings page, which needs a restar
 "Hi-res models" also turns the detailed car and cockpit on or off. The command line comes
 first, over the saved setting.
 
-During a race it always draws at the screen's refresh rate, as smooth drawing does, and
-each track has its own scenery, so I, F4 and the "Smooth drawing" and "Scenery" settings
-are not used. The classic picture is the default, and is used if there is no driver for
-Metal or Vulkan.
+It always draws at the screen's refresh rate, as smooth drawing does, and each track has
+its own scenery, so I, F4 and the "Smooth drawing" and "Scenery" settings are not used.
+The classic picture is the default, and is used if there is no driver for Metal or Vulkan.
 
 On the cockpit's dashboard, from the left:
 

@@ -127,7 +127,7 @@ const GameState &CurrentGameState( void );
 struct GameSteps
 {
 	GameState previous, latest;
-	bool known;							// both steps are from this race; if not, draw the game as it is now
+	bool known;							// both steps are from this screen (GameScreen); if not, draw the game as it is now
 	bool cut[MAX_CARS];					// the car (and so a camera following it) jumped between the two steps:
 										// a new race, or put back on the track. Draw the latest step
 };

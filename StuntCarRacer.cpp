@@ -110,7 +110,8 @@ static bool bFrameMoved = FALSE;
 // Smooth drawing needs SDL2, to find the refresh rate and wait for the screen
 #if defined(USE_SDL2) && !defined(__EMSCRIPTEN__)
 #define SMOOTH_DRAWING
-static bool bSmoothDrawing = FALSE;			// --smooth, or the I key while playing
+static bool bSmoothDrawing = FALSE;			// --smooth, or the I key
+static GameModeType viewpointMode = TRACK_MENU;	// the screen that the viewpoint was last worked out for
 static bool bSmoothPicture = FALSE;			// drawing between steps now
 static bool bAlwaysSmooth = FALSE;			// the renderer draws between steps anyway (--renderer=hires)
 static double smoothLabelEndTime = 0.0;		// when to stop showing whether it is on
@@ -1250,6 +1251,9 @@ static float lastFrame = 0.0f;
 		pd3dDevice->SetTransform( D3DTS_VIEW, &matView );
 	}
 
+#ifdef SMOOTH_DRAWING
+	viewpointMode = GameMode;
+#endif
 	if (!bPaused)
 		bFrameMoved = TRUE;
 }
@@ -1961,12 +1965,13 @@ static double smoothFraction = 1.0;			// how far to draw from the previous step 
 static void SmoothTick( void )
 {
 static bool cut = FALSE;
+static int screen = -1;
 const double units = 1 << LOG_PRECISION, radians = (2 * D3DX_PI) / 65536.0;
 
-	if ((GameMode != GAME_IN_PROGRESS) && (GameMode != GAME_OVER))
+	if (screen != GameScreen( GameMode ))
 	{
+		screen = GameScreen( GameMode );
 		SmoothReset();
-		return;
 	}
 
 	if (bFrameMoved)
@@ -1975,6 +1980,10 @@ const double units = 1 << LOG_PRECISION, radians = (2 * D3DX_PI) / 65536.0;
 		SmoothScene scene;
 		scene.camera = GetSmoothObject( viewpoint1_x, -viewpoint1_y/units, viewpoint1_z,
 										viewpoint1_x_angle*radians, viewpoint1_y_angle*radians, viewpoint1_z_angle*radians );
+		scene.lookAt = (GameMode == TRACK_MENU) || (GameMode == TRACK_PREVIEW);
+		scene.target_x = target_x;
+		scene.target_y = target_y;
+		scene.target_z = target_z;
 		scene.player = GetSmoothObject( player1_x/units, -player1_y/units + VCAR_HEIGHT/3, player1_z/units,
 										player1_x_angle*radians, player1_y_angle*radians, player1_z_angle*radians );
 		scene.opponent = GetSmoothObject( opponent_x/units, -opponent_y/units + VCAR_HEIGHT/4, opponent_z/units,
@@ -2011,17 +2020,22 @@ SmoothScene scene;
 	smooth_z_angle = viewpoint1_z_angle;
 
 	D3DXMATRIX matView;
-	SmoothViewMatrix( &matView, &scene.camera );
+	SmoothViewMatrix( &matView, &scene );
 	pd3dDevice->SetTransform( D3DTS_VIEW, &matView );
 	SmoothCarMatrix( &matWorldCar, &scene.player );
 	SmoothCarMatrix( &matWorldOpponentsCar, &scene.opponent );
-	SetShadow( &scene );
+	if (GameMode != TRACK_MENU)		// no car there, and choosing a track has removed its shadow
+		SetShadow( &scene );
 
 	// for DrawBackdrop
 	viewpoint1_y = lround( -scene.camera.y * units );
 	viewpoint1_x_angle = lround( scene.camera.x_angle / radians ) & (MAX_ANGLE-1);
 	viewpoint1_y_angle = lround( scene.camera.y_angle / radians ) & (MAX_ANGLE-1);
 	viewpoint1_z_angle = lround( scene.camera.z_angle / radians ) & (MAX_ANGLE-1);
+	if (scene.lookAt)
+		LockViewpointToTarget( lround( scene.camera.x * units ), viewpoint1_y, lround( scene.camera.z * units ),
+							   lround( scene.target_x * units ), lround( -scene.target_y * units ), lround( scene.target_z * units ),
+							   &viewpoint1_x_angle, &viewpoint1_y_angle );
 }
 
 static void EndSmoothDrawing( IDirect3DDevice9 *pd3dDevice )
@@ -2033,7 +2047,8 @@ static void EndSmoothDrawing( IDirect3DDevice9 *pd3dDevice )
 	pd3dDevice->SetTransform( D3DTS_VIEW, &matSmoothView );
 	matWorldCar = matSmoothCar;
 	matWorldOpponentsCar = matSmoothOpponentsCar;
-	SetShadow( &smoothGameScene );
+	if (GameMode != TRACK_MENU)
+		SetShadow( &smoothGameScene );
 	viewpoint1_y = smooth_y;
 	viewpoint1_x_angle = smooth_x_angle;
 	viewpoint1_y_angle = smooth_y_angle;
@@ -2843,14 +2858,14 @@ void em_main_loop()
 #ifdef SMOOTH_DRAWING
 //--------------------------------------------------------------------------------------
 // Main loop passes for smooth drawing: one picture per screen refresh, with the game
-// ticks run when they are due. Menus and the track preview use the normal loop.
+// ticks run when they are due. The normal loop draws one picture per tick instead.
 //--------------------------------------------------------------------------------------
 static bool bSmoothPasses = FALSE;
 static int normalSwapInterval = 0;
 
 static bool SmoothDrawingWanted( void )
 {
-	return (bSmoothDrawing || bAlwaysSmooth) && ((GameMode == GAME_IN_PROGRESS) || (GameMode == GAME_OVER));
+	return bSmoothDrawing || bAlwaysSmooth;
 }
 
 static void EndSmoothPasses( void )
@@ -2927,14 +2942,21 @@ bool run = true;
 
 	// pictureTime is now the time before the next tick, as a negative number
 	if (!bPaused)
-		smoothFraction = (smoothTicks + 1 + pictureTime / tickLength) / frameGap;
+		smoothFraction = (smoothTicks + 1 + pictureTime / tickLength) / ((GameMode == TRACK_MENU) ? 1 : frameGap);	// the menu moves every tick
 
-	renderer->DrawFrame( CurrentGameState(), bSmoothPicture ? smoothFraction : 1.0 );
+	// A new preview or race has no viewpoint until its first step, up to frameGap ticks later:
+	// leave the last picture up until then
+	const bool draw = !bSmoothPicture || (GameMode == TRACK_MENU) || (GameScreen( viewpointMode ) == GameScreen( GameMode ));
+	if (draw)
+		renderer->DrawFrame( CurrentGameState(), bSmoothPicture ? smoothFraction : 1.0 );
 	if (!bSmoothPicture)
 		FinishGameTick( DXUTGetTime() );	// the last tick was a normal one
 	bSmoothPicture = FALSE;
-	bMoveFlames = FALSE;	// until the next tick
-	PlatformSwap();
+	if (draw)
+	{
+		bMoveFlames = FALSE;	// until the next tick
+		PlatformSwap();
+	}
 
 	// The swap doesn't always wait for the screen, e.g. when the window is hidden
 	double elapsed = PlatformTicks() - passStart;
