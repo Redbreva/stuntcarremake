@@ -158,6 +158,9 @@ the Amiga: it lifts the car from beside the track and swings it over the road. A
 start of a race it drops the car by itself, and the opponent waits for that. When the
 car has come off the track, press boost to drop it.
 
+With "Track map" on the settings page, or `--map` (not on Windows or the web), a small map of the track shows at the
+top left while racing, with the start line, your car in red and the opponent in blue.
+
 With a gamepad (Windows, and the SDL2 builds: see "What each build can do").
 Buttons are named Xbox style, with the PlayStation names in brackets.
 

@@ -21,6 +21,7 @@ static struct
 	{"smooth",			0, 1,	0},
 	{"wreck",			0, 1,	0},
 	{"crane",			0, 1,	0},
+	{"map",				0, 1,	0},
 	{"scenery",			1, 5,	5},
 	{"volume",			0, 10,	10},
 	{"track",			1, 8,	1},

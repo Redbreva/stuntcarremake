@@ -19,6 +19,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include "render/IRenderer.h"
 #include "render/camera.h"
+#include "render/trackmap.h"
 #include "render/gpu/model_loader.h"
 #include "render/gpu/scenery.h"
 #include "render/gpu/chain_model.h"
@@ -35,6 +36,7 @@
 extern WCHAR *opponentNames[];	// Opponent_Behaviour.cpp
 extern int wideScreen;			// StuntCarRacer.cpp: 800 by 480 rather than 640 by 480
 extern bool bShowStats;			// F5
+extern bool bTrackMap;			// --map, or on the settings page
 
 namespace {
 
@@ -284,7 +286,7 @@ struct SpriteVertex
 	float x, y, u, v;
 	float r, g, b, a;
 };
-const Uint32 MAX_SPRITE_VERTICES = 1200;
+const Uint32 MAX_SPRITE_VERTICES = 1200 + MAX_MAP_SHAPES * 6;
 
 // Text colours
 enum { YELLOW, BLACK, WHITE, AMBER, PALE, DIM, NUM_TEXT_COLOURS };
@@ -481,6 +483,7 @@ struct GpuRenderer : public IRenderer
 	SDL_GPUBuffer *spriteBuffer;
 	SDL_GPUTransferBuffer *spriteTransfer;
 	SpriteVertex sprites[MAX_SPRITE_VERTICES];
+	MapShape mapShapes[MAX_MAP_SHAPES];
 	Uint32 spriteCount;
 	int left, top, width, height;			// the part of the window to draw on, in pixels
 
@@ -1736,6 +1739,39 @@ struct GpuRenderer : public IRenderer
 			sprites[spriteCount++] = c[order[k]];
 	}
 
+	// The map of the track (render/trackmap.h)
+	void AddTrackMap( const GameState &state, const ScenePoses &poses )
+	{
+		long pieceCount = 0;
+		const TRACK_PIECE *pieces = TrackPieces( &pieceCount );
+
+		// The player's car goes over the others
+		MapCar cars[MAX_CARS];
+		int carCount = 0;
+		const int player = ShownDriver( state ).car;
+		for (int c = 0; c < poses.car_count; c++)
+			if (c != player)
+			{
+				const MapCar other = { poses.cars[c].x, poses.cars[c].z, MAP_OPPONENT_COLOUR };
+				cars[carCount++] = other;
+			}
+		const MapCar own = { poses.cars[player].x, poses.cars[player].z, MAP_PLAYER_COLOUR };
+		cars[carCount++] = own;
+
+		const long count = GetTrackMap( pieces, pieceCount, state.race.start_piece, cars, carCount, width, height, mapShapes );
+		const int order[6] = { 0, 1, 2, 0, 2, 3 };
+		for (long i = 0; i < count && spriteCount + 6 <= MAX_SPRITE_VERTICES; i++)
+		{
+			const MapShape &s = mapShapes[i];
+			const float r = ((s.colour >> 16) & 0xff) / 255.0f, g = ((s.colour >> 8) & 0xff) / 255.0f, b = (s.colour & 0xff) / 255.0f;
+			for (int k = 0; k < 6; k++)
+			{
+				const SpriteVertex v = { s.x[order[k]], s.y[order[k]], -1, 0, r, g, b, 1 };		// -1: a plain colour
+				sprites[spriteCount++] = v;
+			}
+		}
+	}
+
 	// One of the crane's chains, as Car.cpp's AddChain: when it's partly out of the picture only its
 	// lower end is drawn
 	void AddChain( float x, float bottom, float scaleX, float scaleY )
@@ -2213,7 +2249,7 @@ struct GpuRenderer : public IRenderer
 
 	// The text, where the classic shows it (StuntCarRacer.cpp: RenderText, HandleTrackMenu,
 	// HandleTrackPreview), and the cockpit
-	void BuildOverlay( const GameState &state )
+	void BuildOverlay( const GameState &state, const ScenePoses &poses )
 	{
 		textItemCount = 0;
 		spriteCount = 0;
@@ -2277,6 +2313,8 @@ struct GpuRenderer : public IRenderer
 		const bool display = !Shown( state ).camera.outside && cockpitBody.buffer;		// the 3D cockpit has its own dashboard
 		if (!Shown( state ).camera.outside && !display)
 			AddCockpit( state );
+		if (bTrackMap)
+			AddTrackMap( state, poses );
 		const DriverView &driver = ShownDriver( state );
 		const bool menuOpen = (page != MENU_NONE);		// its rows are where the messages are
 		const double now = DXUTGetTime();
@@ -2372,7 +2410,8 @@ struct GpuRenderer : public IRenderer
 		UpdateTargets( w, h );
 
 		// The cockpit, dashboard and text: built, then copied to the GPU before the picture is drawn
-		BuildOverlay( state );
+		const ScenePoses poses = PosesFor( state, fraction );
+		BuildOverlay( state, poses );
 		screenSprites = spriteCount;
 		const bool inCockpit = (state.race.mode == GAME_IN_PROGRESS || state.race.mode == GAME_OVER) && !shown.camera.outside && cockpitBody.buffer;
 		if (inCockpit)
@@ -2383,7 +2422,6 @@ struct GpuRenderer : public IRenderer
 		if (inCockpit)
 			DrawDisplay( cmd, draws, textDraws );
 
-		ScenePoses poses = PosesFor( state, fraction );
 		glm::mat4 projection = Projection( kPi / 4, static_cast<float>(width) / height, NEAR_Z, GPU_FAR_Z );
 		glm::mat4 viewProjection = projection * poses.view;
 		glm::mat4 turnOnly = projection * glm::mat4( glm::mat3( poses.view ) );	// the view without moving the camera

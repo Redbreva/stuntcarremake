@@ -14,6 +14,7 @@ typedef enum
 	SETTING_SMOOTH = 0,		// smooth drawing, 0 or 1
 	SETTING_WRECK,			// damage can wreck the car, 0 or 1
 	SETTING_CRANE,			// 0 or 1
+	SETTING_MAP,			// track map, 0 or 1
 	SETTING_SCENERY,		// 1 to 5
 	SETTING_VOLUME,			// 0 to 10
 	SETTING_TRACK,			// the last track, 1 to 8
