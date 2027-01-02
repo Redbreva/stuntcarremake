@@ -376,7 +376,9 @@
       <WarningLevel Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Level4</WarningLevel>
     </ClCompile>
     <ClCompile Include="menu.cpp" />
-    <ClCompile Include="render\trackmap.cpp" />
+    <ClCompile Include="render\trackmap.cpp">
+      <AdditionalIncludeDirectories>$(ProjectDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="settings.cpp" />
     <ClCompile Include="wavefunctions.cpp" />
     <ClCompile Include="XBOXController.cpp" />

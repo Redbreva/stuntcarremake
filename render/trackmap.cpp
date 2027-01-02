@@ -1,5 +1,7 @@
 // A small map of the track. See trackmap.h
 
+#include "dxstdafx.h"
+
 #include "trackmap.h"
 #include "StuntCarRacer.h"
 #include "3D_Engine.h"
